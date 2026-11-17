@@ -293,7 +293,8 @@ function showModes() {
   $("modes").hidden = !reviewList.length;
   $("modeann").classList.toggle("on", mode === "annotate");
   $("modedis").classList.toggle("on", mode === "disagreement");
-  $("modedis").textContent = "Disagreement (" + reviewList.length + ")";
+  $("modeann").innerHTML = "Annotating<small>" + set.cases.length + " cases</small>";
+  $("modedis").innerHTML = "Disagreement<small>" + reviewList.length + " cases</small>";
 }
 async function setMode(m) {
   if (m === mode || (m === "disagreement" && !reviewList.length)) return;

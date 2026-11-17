@@ -127,15 +127,15 @@ await o.until(`$("sessbox").hidden`);
 await o.js(`$("welcome").hidden || $("welcomeok").click()`);
 check("the reviewer gets Annotating / Disagreement", await o.until(`!$("modes").hidden`), await o.js(`$("modes").textContent`));
 await o.js(`$("modedis").click()`);
-check("Disagreement lists every disputed case", await o.until(`files.length === 4 && $("ntotal").textContent === "4"`), await o.js(`files.length`));
+check("Disagreement lists every disputed case", await o.until(`files.length === 4 && /Disagreement4 cases/.test($("modedis").textContent) && /Annotating10 cases/.test($("modeann").textContent)`), await o.js(`files.length`));
 await o.js(`answer(1)`);
 check("a decision is saved", await o.until(saved));
 const oid = await o.js(`me.id`);
 check("decisions are kept apart from annotations", existsSync(join(outdir, "answers", "current", setId + "@disagreement", oid + ".json")) &&
   !existsSync(join(outdir, "answers", "current", setId, oid + ".json")));
 await o.js(`$("modeann").click()`);
-check("Annotating shows every case again", await o.until(`files.length === ${cases.length}`), await o.js(`files.length`));
-await o.shot("relay_2_disagreement.png");
+check("Annotating shows every case again, and is the tab marked", await o.until(`files.length === ${cases.length} && $("modeann").classList.contains("on") && !$("modedis").classList.contains("on")`), await o.js(`files.length + " " + $("modeann").className + "/" + $("modedis").className`));
+await sleep(400); await o.shot("relay_2_disagreement.png");
 check("no page errors for the reviewer", o.errs.length === 0, o.errs.join(" | "));
 o.close();
 const t = await open(9341);
