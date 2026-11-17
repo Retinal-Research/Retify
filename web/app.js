@@ -8,11 +8,15 @@ const params = new URLSearchParams(location.search);
 const DATA = (params.get("data") || window.RETIFY_DATA_URL || "").replace(/\/?$/, "/");
 const RELAY = (params.get("relay") || window.RETIFY_LABELS_URL || "").replace(/\/+$/, "");
 let set = null, files = [], lab = {}, i = 0, filt = "all";
+// Annotating: the set's cases. Disagreement (only for the reviewers named in guidelines.json): the reviewer's own
+// list of cases the annotators disagree on, whose answers are kept apart, under "<set>@disagreement"
+let mode = "annotate", reviewList = [];
+const active = () => set.id + (mode === "disagreement" ? "@disagreement" : "");
 let me = null;          // the reviewer's session on the relay: {id, name, key}
 
 const st = (f) => (lab[f] && lab[f].hallucination != null ? (lab[f].hallucination ? "n" : "y") : "p");
 const imgUrl = (f) => DATA + set.dir + encodeURIComponent(f);
-const key = () => "retify.labels." + set.id + (me ? "." + me.id : "");
+const key = () => "retify.labels." + active() + (me ? "." + me.id : "");
 
 function nextTodo(from) {
   for (let k = from; k < files.length; k++) if (st(files[k]) === "p") return k;
@@ -22,7 +26,7 @@ function nextTodo(from) {
 function save(t, err) { const s = $("save"); s.textContent = t; s.classList.toggle("err", !!err); }
 function store(changed) {
   try {
-    localStorage.setItem(key(), JSON.stringify({ set: set.id, labels: lab }));
+    localStorage.setItem(key(), JSON.stringify({ set: active(), labels: lab }));
     if (me) { queue(changed || []); return true; }
     save("Saved in this browser · " + new Date().toLocaleTimeString());
     return true;
@@ -91,7 +95,7 @@ const HEAD = ["no", "image", "hallucination (1 = made-up vessels / N, 0 = only r
 function rows() {
   return files.map((f, k) => { const r = lab[f] || {}; return [k + 1, f, r.hallucination ?? "", r.note || "", r.time || ""]; });
 }
-function fname(ext) { return `retify_labels_${set.id}_${new Date().toISOString().slice(0, 10)}.${ext}`; }
+function fname(ext) { return `retify_labels_${active().replace("@", "_")}_${new Date().toISOString().slice(0, 10)}.${ext}`; }
 function download(blob, name) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob); a.download = name;
@@ -102,7 +106,7 @@ const dl = {
   xlsx: () => download(XLSX_MINI.write([HEAD, ...rows()], [6, 26, 44, 40, 21], "labels"), fname("xlsx")),
   csv: () => download(new Blob(["﻿" + [HEAD, ...rows()].map((r) => r.map((v) => /[",\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v).join(",")).join("\r\n")],
     { type: "text/csv" }), fname("csv")),
-  json: () => download(new Blob([JSON.stringify({ set: set.id, data: DATA, exported_at: new Date().toISOString(), labels: lab }, null, 1)],
+  json: () => download(new Blob([JSON.stringify({ set: active(), data: DATA, exported_at: new Date().toISOString(), labels: lab }, null, 1)],
     { type: "application/json" }), fname("json")),
 };
 function openDl() {
@@ -143,7 +147,7 @@ async function load(file) {
     let got;
     if (/\.json$/i.test(file.name)) {
       const j = JSON.parse(await file.text());
-      if (j.set && j.set !== set.id) throw new Error("these annotations are for another image set (" + j.set + ")");
+      if (j.set && j.set !== active()) throw new Error("these annotations are for another image set (" + j.set + ")");
       got = j.labels || {};
     } else if (/\.xlsx$/i.test(file.name)) got = fromRows(await XLSX_MINI.read(await file.arrayBuffer()));
     else got = fromRows(csvRows(await file.text()));
@@ -174,7 +178,7 @@ async function api(method, path, body) {
   if (!r.ok) { const e = new Error(j.error || "HTTP " + r.status); e.status = r.status; throw e; }
   return j;
 }
-const outboxKey = () => "retify.outbox." + set.id + "." + me.id;
+const outboxKey = () => "retify.outbox." + active() + "." + me.id;
 function outbox() { try { return JSON.parse(localStorage.getItem(outboxKey()) || "[]"); } catch (e) { return []; } }
 function setOutbox(o) { try { localStorage.setItem(outboxKey(), JSON.stringify(o)); } catch (e) { /* the answers are still in memory */ } }
 function queue(names) {
@@ -196,7 +200,7 @@ async function flush() {
   try {
     while (o.length) {
       const batch = o.slice(0, 200);
-      await api("POST", "/labels", { set: set.id, session: me.id, answers: batch });
+      await api("POST", "/labels", { set: active(), session: me.id, answers: batch });
       const sent = new Map(batch.map((a) => [a.image, a.time]));
       o = outbox().filter((a) => sent.get(a.image) !== a.time);   // answers changed meanwhile stay queued
       setOutbox(o);
@@ -247,33 +251,62 @@ function showWho() {
   w.appendChild(b);
 }
 // the answers of this session on the lab's server, merged with this browser's (the later answer wins)
-async function join(s) {
-  me = s;
-  try { localStorage.setItem("retify.session", JSON.stringify(me)); } catch (e) { /* this tab only */ }
+async function sync() {
   restore();
-  showWho();
-  $("setname").textContent = set.title;
   try {
-    const got = (await api("GET", "/labels?set=" + encodeURIComponent(set.id) + "&session=" + me.id)).labels;
+    const got = (await api("GET", "/labels?set=" + encodeURIComponent(active()) + "&session=" + me.id)).labels;
     const mine = [];
     for (const f of files) {
       const a = lab[f], b = got[f];
       if (b && (!a || (b.time || "") > (a.time || ""))) lab[f] = b;
       else if (a && a.time && (!b || (a.time || "") > (b.time || ""))) mine.push(f);
     }
-    localStorage.setItem(key(), JSON.stringify({ set: set.id, labels: lab }));
+    localStorage.setItem(key(), JSON.stringify({ set: active(), labels: lab }));
     if (mine.length) queue(mine); else flush();
   } catch (e) {
-    if (e.status === 403) return enter("Please type your name again.");
+    if (e.status === 403) return false;
     save("No connection — your annotations are kept on this computer and saved when the connection is back", true);
   }
-  team();
   const k = nextTodo(0);
   i = k < 0 ? 0 : k;
   show();
   if (k < 0) finished();
-  welcome();
+  return true;
 }
+async function join(s) {
+  me = s;
+  try { localStorage.setItem("retify.session", JSON.stringify(me)); } catch (e) { /* this tab only */ }
+  mode = "annotate"; files = set.cases; reviewList = [];
+  showWho();
+  showModes();
+  $("setname").textContent = set.title;
+  if (!(await sync())) return enter("Please type your name again.");
+  team();
+  welcome();
+  // a reviewer named in guidelines.json also gets Disagreement
+  try {
+    reviewList = (await api("GET", "/review?set=" + encodeURIComponent(set.id) + "&session=" + me.id)).cases || [];
+  } catch (e) { reviewList = []; }
+  showModes();
+}
+function showModes() {
+  $("modes").hidden = !reviewList.length;
+  $("modeann").classList.toggle("on", mode === "annotate");
+  $("modedis").classList.toggle("on", mode === "disagreement");
+  $("modedis").textContent = "Disagreement (" + reviewList.length + ")";
+}
+async function setMode(m) {
+  if (m === mode || (m === "disagreement" && !reviewList.length)) return;
+  mode = m;
+  files = m === "disagreement" ? reviewList : set.cases;
+  filt = "all";
+  document.querySelectorAll("#filter button").forEach((x) => x.classList.toggle("on", x.dataset.f === "all"));
+  $("setname").textContent = set.title + (m === "disagreement" ? " · Disagreement" : "");
+  showModes();
+  await sync();
+}
+$("modeann").onclick = () => setMode("annotate");
+$("modedis").onclick = () => setMode("disagreement");
 let asked;
 function ask(why) {
   $("sessbox").hidden = false;
@@ -308,6 +341,8 @@ async function enter(why) {
 }
 function local() {
   me = null;
+  mode = "annotate"; files = set.cases; reviewList = [];
+  showModes();
   showWho();
   $("setname").textContent = set.title;
   restore();

@@ -63,7 +63,10 @@ DEFAULTS = {
     "answers_per_day": 5000,            # per IP
     "sessions_per_day": 50,             # new sessions per IP
     "hf": {"repo": "", "token_env": "RETIFY_HF_TOKEN", "token_file": "", "every_minutes": 5},
+    # the page's guidelines.json, whose "disagreement" part names the reviewers who settle disagreements
+    "guidelines_url": "https://retinal-research.github.io/Retify/guidelines.json",
 }
+REVIEW = "@disagreement"  # a set id with this ending holds a reviewer's decisions on that set's disagreements
 
 
 def now() -> str:
@@ -122,6 +125,8 @@ class Store:
         self.cases: dict[str, set[str]] = {}
         self.order: dict[str, list[str]] = {}
         self.manifest_at = 0.0
+        self.guide: dict = {}
+        self.guide_at = 0.0
 
     # ---------------------------------------------------------------- the image sets
     def sets(self) -> dict[str, set[str]]:
@@ -140,6 +145,64 @@ class Store:
             self.cases = {k: set(v) for k, v in self.order.items()}
             self.manifest_at = time.time()
         return self.cases
+
+    # ---------------------------------------------------------------- disagreements
+    def review_settings(self) -> dict:
+        """The "disagreement" part of the page's guidelines.json (fetched again every hour; the last copy offline)."""
+        if time.time() - self.guide_at > 3600:
+            cache = self.dir / "guidelines.json"
+            url = str(self.s.get("guidelines_url") or "")
+            try:
+                if url.startswith(("http://", "https://")):
+                    with urllib.request.urlopen(url, timeout=20) as r:
+                        g = json.loads(r.read())
+                else:  # a local file, for tests
+                    g = json.loads(Path(url).read_text(encoding="utf-8"))
+                cache.write_text(json.dumps(g))
+            except Exception:
+                g = json.loads(cache.read_text()) if cache.exists() else {}
+            d = g.get("disagreement") if isinstance(g, dict) else None
+            self.guide = d if isinstance(d, dict) else {}
+            self.guide_at = time.time()
+        return self.guide
+
+    def is_reviewer(self, sid: str) -> bool:
+        """Whether a session's name has every word of one of the reviewer names in guidelines.json ("oana")."""
+        x = self.sessions.get(sid)
+        if not x:
+            return False
+        have = set(x["words"])
+        names = self.review_settings().get("reviewers") or []
+        return any(words(n) and words(n) <= have for n in names if isinstance(n, str))
+
+    def review_cases(self, set_id: str, sid: str) -> list[str]:
+        """Every case the annotators disagree on, in the set's order, worked out afresh each time (the owner's
+        choice: all of them, nothing mixed in; the reviewer does as many as they can). Annotators are the
+        sessions with at least min_annotations annotations of the set, the reviewers excepted."""
+        least = int(self.review_settings().get("min_annotations", 500))
+        with self.lock:
+            annotators = [o for o in self.sessions if not self.is_reviewer(o) and self.answered(o, set_id) >= least]
+            labels = [self._current(set_id, o) for o in annotators]
+        out = []
+        for c in self.order.get(set_id) or []:
+            given = {lab[c]["hallucination"] for lab in labels if c in lab and lab[c].get("hallucination") is not None}
+            if len(given) > 1:
+                out.append(c)
+        return out
+
+    def cases_for(self, set_id: str, sid: str) -> set[str]:
+        """The images a session may annotate in a set: the set's, or under Disagreement a reviewer's own list."""
+        if set_id.endswith(REVIEW):
+            base = set_id[: -len(REVIEW)]
+            if base not in self.sets():
+                raise HttpError(400, f"no image set {base!r}")
+            if not self.is_reviewer(sid):
+                raise HttpError(403, "this session does not settle disagreements")
+            return set(self.review_cases(base, sid))
+        cases = self.sets().get(set_id)
+        if cases is None:
+            raise HttpError(400, f"no image set {set_id!r}")
+        return cases
 
     # ---------------------------------------------------------------- sessions
     def _save_sessions(self):
@@ -206,9 +269,7 @@ class Store:
             return dict(self._current(set_id, sid))
 
     def put(self, set_id: str, sid: str, answers: list[dict], ip: str) -> int:
-        cases = self.sets().get(set_id)
-        if cases is None:
-            raise HttpError(400, f"no image set {set_id!r}")
+        cases = self.cases_for(set_id, sid)
         clean = []
         for a in answers:
             if not isinstance(a, dict) or a.get("image") not in cases:
@@ -427,9 +488,18 @@ def make_handler(store: Store, limiter: Limiter, s: dict):
             if method == "GET" and path == "/labels":
                 sid = q.get("session", "")
                 store.check(sid, self.headers.get("X-Retify-Key", ""))
-                if q.get("set") not in store.sets():
-                    raise HttpError(400, "no such image set")
+                store.cases_for(q.get("set", ""), sid)
                 return {"set": q["set"], "labels": store.labels(q["set"], sid)}
+            if method == "GET" and path == "/review":
+                # the Disagreement list, for a reviewer named in guidelines.json; for anyone else, none
+                sid = q.get("session", "")
+                store.check(sid, self.headers.get("X-Retify-Key", ""))
+                base = q.get("set", "")
+                if base not in store.sets():
+                    raise HttpError(400, "no such image set")
+                if not store.is_reviewer(sid):
+                    return {"set": base + REVIEW, "cases": []}
+                return {"set": base + REVIEW, "cases": store.review_cases(base, sid)}
             if method == "POST" and path == "/labels":
                 b = self.body()
                 sid, answers = b.get("session"), b.get("answers")

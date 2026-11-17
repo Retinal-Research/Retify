@@ -16,5 +16,10 @@
   "notes": [
     "The blue and red marks only show where to look; the computer can miss vessels or mark noise. Decide from the photos.",
     "Not sure? Choose what you think is more likely and type “unsure” in the note."
-  ]
+  ],
+  "disagreement": {
+    "_how_to_edit": "Who settles disagreements. 'reviewers': names, matched by whole words against the name a reviewer typed (\"oana\" matches Oana Dumitrascu, not Joana); they get an Annotating / Disagreement switch, and Disagreement lists every case the annotators disagree on. 'min_annotations': annotators are counted when they have at least this many annotations.",
+    "reviewers": ["oana"],
+    "min_annotations": 500
+  }
 }

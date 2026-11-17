@@ -1,5 +1,5 @@
 """Unit tests of the relay: sessions by name, keys, validation, later-time-wins, the append-only log,
-progress without answers, CORS, and the backup with a fake uploader.
+progress without answers, CORS, the backup with a fake uploader, and the disagreement review.
 
     python tests/test_relay.py
 """
@@ -171,6 +171,79 @@ class RelayTest(unittest.TestCase):
         files = commits[0]
         self.assertEqual(sorted(files), ["current/s1/%s.json" % a["id"], "log/s1/%s.jsonl" % a["id"], "sessions.json"])
         self.assertNotIn("keys", json.loads(files["sessions.json"])[a["id"]])
+
+
+
+class ReviewTest(unittest.TestCase):
+    """Disagreement: the reviewers named in guidelines.json, their list of cases, and their own decisions."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        data = self.tmp / "data"
+        data.mkdir()
+        self.cases = [f"{i}_left.jpg" for i in range(40)]
+        (data / "manifest.json").write_text(json.dumps({"sets": [{"id": "s1", "dir": "a/", "cases": self.cases}]}))
+        guide = self.tmp / "guidelines.json"
+        guide.write_text(json.dumps({"disagreement": {"reviewers": ["oana"], "min_annotations": 30}}))
+        self.s = {**relay.DEFAULTS, "data_url": data.as_uri() + "/", "data_dir": str(self.tmp / "answers"),
+                  "origins": [PAGE], "port": 0, "guidelines_url": str(guide)}
+        self.store = relay.Store(self.s)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), relay.make_handler(self.store, relay.Limiter(self.s), self.s))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}/api/retify"
+        # three annotators: 20 cases all Yes, 10 all No, then three kinds of disagreement (6, 3 and 1 cases)
+        votes = {"A": [0] * 20 + [1] * 10 + [0] * 6 + [1] * 3 + [1],
+                 "B": [0] * 20 + [1] * 10 + [1] * 6 + [0] * 3 + [1],
+                 "C": [0] * 20 + [1] * 10 + [0] * 6 + [0] * 3 + [0]}
+        self.who = {}
+        for name, vs in votes.items():
+            _, a, _ = self.call("POST", "/sessions", {"name": f"Annotator {name}"})
+            self.who[name] = a
+            self.call("POST", "/labels", {"set": "s1", "session": a["id"],
+                                          "answers": [{"image": c, "hallucination": v, "note": "", "time": "2026-11-17T10:00:00"} for c, v in zip(self.cases, vs)]}, key=a["key"])
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    call = RelayTest.call
+
+    def test_reviewers_by_whole_word(self):
+        _, oana, _ = self.call("POST", "/sessions", {"name": "Oana Dumitrascu"})
+        _, joana, _ = self.call("POST", "/sessions", {"name": "Joana Example"})
+        self.assertTrue(self.store.is_reviewer(oana["id"]))
+        self.assertFalse(self.store.is_reviewer(joana["id"]))
+        _, r, _ = self.call("GET", f"/review?set=s1&session={joana['id']}", key=joana["key"])
+        self.assertEqual(r["cases"], [])
+
+    def test_the_list(self):
+        _, oana, _ = self.call("POST", "/sessions", {"name": "Oana Dumitrascu"})
+        st, r, _ = self.call("GET", f"/review?set=s1&session={oana['id']}", key=oana["key"])
+        self.assertEqual((st, r["set"]), (200, "s1@disagreement"))
+        self.assertEqual(r["cases"], self.cases[30:40])  # every disputed case, in the set's order, nothing else
+        # a new disagreement shows up
+        self.call("POST", "/labels", {"set": "s1", "session": self.who["C"]["id"],
+                                      "answers": [{"image": self.cases[0], "hallucination": 1, "note": "", "time": "2026-11-17T11:00:00"}]}, key=self.who["C"]["key"])
+        _, again, _ = self.call("GET", f"/review?set=s1&session={oana['id']}", key=oana["key"])
+        self.assertEqual(again["cases"], [self.cases[0]] + self.cases[30:40])
+
+    def test_decisions_are_the_reviewers_own(self):
+        _, oana, _ = self.call("POST", "/sessions", {"name": "Oana Dumitrascu"})
+        _, r, _ = self.call("GET", f"/review?set=s1&session={oana['id']}", key=oana["key"])
+        inside = r["cases"][0]
+        outside = next(c for c in self.cases if c not in r["cases"])
+        ans = lambda c: {"image": c, "hallucination": 1, "note": "", "time": "2026-11-17T12:00:00"}
+        a = self.who["A"]
+        self.assertEqual(self.call("POST", "/labels", {"set": "s1@disagreement", "session": a["id"], "answers": [ans(inside)]}, key=a["key"])[0], 403)
+        self.assertEqual(self.call("POST", "/labels", {"set": "s1@disagreement", "session": oana["id"], "answers": [ans(outside)]}, key=oana["key"])[0], 400)
+        self.assertEqual(self.call("POST", "/labels", {"set": "s1@disagreement", "session": oana["id"], "answers": [ans(inside)]}, key=oana["key"])[0], 200)
+        _, mine, _ = self.call("GET", f"/labels?set=s1@disagreement&session={oana['id']}", key=oana["key"])
+        _, plain, _ = self.call("GET", f"/labels?set=s1&session={oana['id']}", key=oana["key"])
+        self.assertEqual((list(mine["labels"]), plain["labels"]), ([inside], {}))
+        self.assertTrue((self.tmp / "answers" / "current" / "s1@disagreement" / f"{oana['id']}.json").exists())
+        # the progress of the set counts annotations, not decisions
+        _, prog, _ = self.call("GET", "/progress?set=s1")
+        self.assertEqual(len(prog["reviewers"]), 3)
 
 
 if __name__ == "__main__":

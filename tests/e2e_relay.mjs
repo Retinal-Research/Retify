@@ -26,8 +26,11 @@ const check = (name, ok, got) => { console.log((ok ? "ok   " : "FAIL ") + name +
 
 const settings = join(outdir, "relay.json");
 rmSync(join(outdir, "answers"), { recursive: true, force: true });
+// the reviewer who settles disagreements, as guidelines.json names them
+const guidelines = join(outdir, "guidelines.json");
+writeFileSync(guidelines, JSON.stringify({ disagreement: { reviewers: ["oana"], min_annotations: 5 } }));
 writeFileSync(settings, JSON.stringify({ data_url: "http://127.0.0.1:8811/data/", data_dir: join(outdir, "answers"), port: 8097,
-  origins: ["http://127.0.0.1:*"], hf: { repo: "" } }));
+  origins: ["http://127.0.0.1:*"], hf: { repo: "" }, guidelines_url: guidelines }));
 const serve = spawn(py, [join(ROOT, "tests", "serve.py"), resolve(data)], { stdio: "ignore" });
 let relay;
 const startRelay = async () => {
@@ -105,5 +108,41 @@ const sid = await a.js(`me.id`);
 const log = readFileSync(join(outdir, "answers", "log", await a.js(`set.id`), `${sid}.jsonl`), "utf8").trim().split("\n");
 check("the relay logged all three answers", log.length === 3, log.length);
 check("no page errors", a.errs.length === 0, a.errs.join(" | "));
-a.close(); relay.kill(); serve.kill(); await sleep(600);
+a.close();
+
+// 4. Disagreement: three annotators who disagree on some cases; the reviewer named in guidelines.json gets the switch
+const API = "http://127.0.0.1:8097/api/retify", H = { "Content-Type": "application/json", Origin: "http://127.0.0.1:8811" };
+const post = async (path, body, key = "") => (await fetch(API + path, { method: "POST", headers: { ...H, "X-Retify-Key": key }, body: JSON.stringify(body) })).json();
+const cases = JSON.parse(readFileSync(join(resolve(data), "manifest.json"), "utf8")).sets[0].cases;
+const setId = JSON.parse(readFileSync(join(resolve(data), "manifest.json"), "utf8")).sets[0].id;
+const votes = { "Annotator One": [0, 0, 0, 0, 1, 1, 1, 1, 0, 0], "Annotator Two": [0, 0, 0, 0, 1, 1, 0, 0, 1, 0], "Annotator Three": [0, 0, 0, 0, 1, 1, 0, 0, 0, 1] };
+for (const [name, vs] of Object.entries(votes)) {
+  const s = await post("/sessions", { name });
+  await post("/labels", { set: setId, session: s.id, answers: cases.map((c, k) => ({ image: c, hallucination: vs[k], note: "", time: "2026-11-17T10:00:00" })) }, s.key);
+}
+const o = await open(9340);
+await find(o, "Oana");
+await o.js(`$("fullname").value="Oana Test";$("fullname").form.requestSubmit()`);
+await o.until(`$("sessbox").hidden`);
+await o.js(`$("welcome").hidden || $("welcomeok").click()`);
+check("the reviewer gets Annotating / Disagreement", await o.until(`!$("modes").hidden`), await o.js(`$("modes").textContent`));
+await o.js(`$("modedis").click()`);
+check("Disagreement lists every disputed case", await o.until(`files.length === 4 && $("ntotal").textContent === "4"`), await o.js(`files.length`));
+await o.js(`answer(1)`);
+check("a decision is saved", await o.until(saved));
+const oid = await o.js(`me.id`);
+check("decisions are kept apart from annotations", existsSync(join(outdir, "answers", "current", setId + "@disagreement", oid + ".json")) &&
+  !existsSync(join(outdir, "answers", "current", setId, oid + ".json")));
+await o.js(`$("modeann").click()`);
+check("Annotating shows every case again", await o.until(`files.length === ${cases.length}`), await o.js(`files.length`));
+await o.shot("relay_2_disagreement.png");
+check("no page errors for the reviewer", o.errs.length === 0, o.errs.join(" | "));
+o.close();
+const t = await open(9341);
+await find(t, "Annotator One");
+await t.js(`document.querySelector("#sessres .sess.primary").click()`);
+await t.until(`$("sessbox").hidden`);
+await sleep(1500);
+check("an annotator does not get the switch", await t.js(`$("modes").hidden`));
+t.close(); relay.kill(); serve.kill(); await sleep(600);
 process.exit(failed ? 1 : 0);
