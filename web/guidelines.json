@@ -5,10 +5,10 @@
       "question": "Where do the made-up vessels come from?",
       "task": "Each column is one step of the enhancement. Compare each with the **original** (first column), then choose the button under the column where made-up vessels appear, or **No made-up vessels**.",
       "intro": "A computer made each photo of the eye clearer in two ways, with **statistics** and with a **network**, and then with both. Sometimes a step makes up blood vessels that are not really there. For each case, please tell us which step made them up, if any.",
-      "panels": "Four columns, left to right: **the original**, **statistics only**, **network only**, and **statistics + network**, the final result. Rows, top to bottom: the photo; its **green channel**, where vessels show best; the vessels a computer traced (blue = vessel only after this step, red = vessel lost after this step, green = in both); and close-ups of the yellow boxes 1–4, in color and in the green channel.",
+      "panels": "Four columns, left to right: **the original**, **statistics only**, **network only**, and **statistics + network**, the final result. Rows, top to bottom: the photo; its **green channel**, where vessels show best; the vessels a computer traced (**blue = new vessel after this step**, green = in both; red marks lost vessels, which you can leave aside for now); and close-ups of the yellow boxes 1–4, in color and in the green channel.",
       "steps": [
         "Compare each enhanced column with the **original**, the first column.",
-        "The vessel maps in the third row show where to look: blue = vessel only after this step, red = vessel lost after this step. Decide from the photos, not from the colors."
+        "Look at the **new vessels**: the vessel maps in the third row mark them in blue. Leave lost vessels (red) aside for now. Decide from the photos, not from the colors."
       ],
       "options": [
         { "label": "No made-up vessels", "short": "None", "key": "1", "tone": "yes" },
@@ -18,21 +18,20 @@
       ],
       "align": "columns",
       "legend": [
-        { "color": "#4096ff", "text": "Vessel only after this step" },
-        { "color": "#ff3c3c", "text": "Vessel lost after this step" },
+        { "color": "#4096ff", "text": "New vessel after this step" },
         { "color": "#2bd45a", "text": "In both" }
       ],
       "fine": [
-        { "short": "lost vessels", "full": "A vessel that faded or disappeared after a step." },
         { "short": "new vessels that are real", "full": "A new vessel that is real, that is, you can find a faint trace of it in the original or in its green channel." },
         { "short": "changes in color or brightness", "full": "Changes in color, brightness, contrast or sharpness, and a smoother or grainier background." }
       ],
       "not_fine": [
-        { "short": "made-up vessels", "full": "A vessel that is not in the original at all, not even faintly." }
+        { "short": "made-up vessels", "full": "A new vessel that is not in the original at all, not even faintly." }
       ],
       "notes": [
         "**From both**: made-up vessels in the statistics column and in the network column.",
-        "The blue and red marks only show where to look; the computer can miss vessels or mark noise. Decide from the photos.",
+        "Lost vessels (red in the vessel maps) are left aside for now: they do not change the answer.",
+        "The blue marks only show where to look; the computer can miss vessels or mark noise. Decide from the photos.",
         "Not sure? Choose what you think is more likely and type “unsure” in the note."
       ]
     },
