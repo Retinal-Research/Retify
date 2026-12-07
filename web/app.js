@@ -672,7 +672,7 @@ function tabs() {
     b.onclick = () => { if (x !== set) { params.set("set", x.id); location.search = params.toString(); } };
     T.append(b);
   }
-  T.hidden = sets.length < 2;   // one set: no tabs, the links stay
+  T.hidden = sets.length < 2;
 }
 async function privateSets() {
   if (!RELAY || !me) return [];
