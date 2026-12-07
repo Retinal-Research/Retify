@@ -18,6 +18,8 @@ Reviewers judge one question per case:
 
 The words of the task (the question, the sentence under it, the introduction, the two buttons) and the guidelines, what is fine and what is not, live in [`web/guidelines.json`](web/guidelines.json): the page reads them from there, the guidelines in short in the bar above the photo and in full under **How to**. To change them, edit that file on GitHub and commit to `main`; the page is republished about a minute later. A file that is not valid JSON is refused at publishing, and the page keeps the last good guidelines.
 
+Retify can hold several tasks, one tab each. Each task (under `tasks` in the same file) has its own question, answer buttons, legend and guidelines; an image set names its task. A task's buttons can sit under the columns of its pictures (`"align": "columns"`), so each answer is under the column it is about. Image sets can also be private: the lab's relay keeps them on the lab machine and shows them only to reviewers who typed their name; they are never published.
+
 The same file names who settles disagreements (`disagreement` → `reviewers`, for example `"oana"`). A reviewer with that name sees two tabs, **Annotating** and **Disagreement**; Disagreement lists every case the annotators answered differently, and the reviewer's answers there are kept apart from their own annotations.
 
 Each case is one picture with four panels:

@@ -14,6 +14,10 @@ The guidelines (the owner's, 2026-11-07): lost or faded vessels are fine; a new 
 
 Each case is one pre-rendered JPEG with four panels (A original, B enhanced, C automatic vessel-change map, D close-ups of four boxes). The panels are made offline on the lab workstation and are not this repository's concern; this repository only shows them and collects the answers.
 
+**Several tasks** (2026-12-07, the owner's request). Retify is a labelling page for any number of tasks, one tab per image set; tasks can be added at any time. A task is an entry under `tasks` in `web/guidelines.json` (§5): its words, its answer buttons (two or more), the legend of its vessel maps and its guidelines. An image set names its task. The tasks so far:
+- `hallucination`: the question above, Yes / No, for the public EyePACS set (four-panel pictures).
+- `source`: "Where do the made-up vessels come from?", four answers, one under each column of the picture: No made-up vessels (0), From statistics (1), From the network (2), From both (3). The pictures have four columns (original, statistics only, network only, statistics + network) and four rows (photo, green channel, vessel map, close-ups). Its images are the owner's private data, served by the relay (§7), never published. The owner made it the default tab.
+
 ## 2. Who does what
 
 | Part | Owner |
@@ -54,6 +58,10 @@ tests/test_relay.py     the relay's unit tests
 
 ## 5. How the page works
 
+**Sets and tabs.** The public sets come from `<DATA>manifest.json`; the private sets from the relay (`GET /sets`), only for a browser in a session. One tab per set, the private ones first; the first tab is the default, `?set=<id>` picks another, and a tab click reloads the page with it. A browser without a session sees the public sets only; when it enters a session and the relay has private sets, the page reloads to show them. "Continue without saving" on a private tab goes to the first public one.
+
+**Tasks** (`web/guidelines.json`, `tasks.<id>`): `question`, `task`, `intro`, `panels` (How to's "What you see"), `steps` (the welcome's first steps), `options` (`label`, `short`, `key`, `tone`: yes, no, amber or violet, tokens in both themes), `align` (`"columns"`: the buttons span the picture, one under each of its columns, at least 120 px each; a small picture gets them centred under it), `legend` (`{color, text}`, floating on the picture), `fine`, `not_fine`, `notes`. The page builds from it the headline, the buttons, the counts, the filter, the queue's colours, the keys in How to, the legend and the welcome. A set without `task` is `hallucination`. An answer is the option's place in the list, so never reorder or remove options once a task has annotations.
+
 **Data folder.** The page fetches `<DATA>manifest.json`:
 
 ```json
@@ -63,11 +71,11 @@ tests/test_relay.py     the relay's unit tests
 
 `cases` is the review order (shuffled on purpose). Image URL = `DATA + dir + encodeURIComponent(name)`. `DATA` comes from `?data=<url>` in the address, else `window.RETIFY_DATA_URL`. `?set=<id>` picks a set; with several sets the queue shows a menu.
 
-**State.** `files` (case names), `lab` (answers), `i` (current case). An answer is `{hallucination: 0|1|null, note, time}` keyed by image file name; `time` is local ISO time to the second. `null` means a note without an answer.
+**State.** `files` (case names), `lab` (answers), `i` (current case), `task` (the set's task). An answer is `{hallucination: <option>|null, note, time}`, the option's place in the task's list (for Yes / No, 0 and 1), keyed by image file name; `time` is local ISO time to the second. `null` means a note without an answer.
 
 **Storage.** `localStorage["retify.labels.<set id>"] = {"set": id, "labels": lab}`, written after every answer and 0.5 s after typing in the note. If storage fails, the status in the top bar turns red and asks the reviewer to download.
 
-**Download.** `Download answers` offers Excel (`retify_labels_<set>_<date>.xlsx`), CSV (UTF-8 with BOM) and JSON. Columns: `no`, `image`, `hallucination (1 = hallucination / N, 0 = passes / Y)`, `note`, `answered_at`; one row per case in review order, unanswered rows empty. JSON: `{set, data, exported_at, labels}`.
+**Download.** `Download answers` offers Excel (`retify_labels_<set>_<date>.xlsx`), CSV (UTF-8 with BOM) and JSON. Columns: `no`, `image`, `hallucination (0 = <first option>, 1 = …)` (the task's options), `note`, `annotated_at`; one row per case in review order, unanswered rows empty. JSON: `{set, data, exported_at, labels}`.
 
 **Load.** `Load answers` reads any of the three formats (columns found by header name; `.xlsx` re-saved by Excel works, via `DecompressionStream`). For each case it keeps the answer with the later `time`. Rows that are not cases of the current set are skipped and counted.
 
@@ -82,7 +90,7 @@ tests/test_relay.py     the relay's unit tests
 - With a relay (2026-11-07, the owner's choice): the reviewer types their name (last name, first name, or either). Sessions whose name shares a word with it are offered ("These sessions were found … Enter yours?"); otherwise "No session was found … Create a new one?". Typos make stray sessions; the owner tidies them. "Continue without saving to the lab" keeps the old browser-only behaviour.
 - Everyone sees everyone's progress, never anyone's answers, so that each case is judged independently. Progress is a strip under the top bar: one small card per annotator with progress (online or not), the masked name and the count, then its bar; the cards share the width and wrap into more rows; the browser's own card says "(you)". Names are masked, not hidden (the owner's choice, efficiency over privacy): the first half of each word and its last letter stay, "Tina" -> "Ti*a", "Sai" -> "S*i".
 - The legend of panel C (blue = new vessel, red = lost vessel, green = in both) floats on the picture as frosted glass, bottom left, with the zoom hint; it does not move with the picture and lets the pointer through.
-- Keys: `Y` = passes (0), `N` = hallucination (1), `←`/`→`, `Enter` full size, `0` reset view. After an answer the next unanswered case opens.
+- Keys: each option's `key` (`Y` / `N` for Yes / No; `1`–`4` for the source task), `←`/`→`, `Enter` full size, `0` reset view. After an answer the next unanswered case opens. A case cannot be annotated until its own image is on screen (a private image takes a moment to arrive).
 - The picture is a small canvas (2026-11-07, the owner's request): scroll zooms at the pointer, drag moves, never smaller than it fits (up to 8×); double-click or **Reset view** goes back; each case opens whole.
 - Typing a number in "Go to": a case number if it is within range, otherwise part of a file name (EyePACS names are numbers too).
 - The same look and wording as the offline tool in `local/label_tool.py`; keep the two in step when the wording changes.
@@ -124,6 +132,8 @@ review page (browser) --each answer--> Cloudflare tunnel, /api/retify/* only -->
 
 **Disagreement** (2026-11-16, the owner's choice). A clinician settles the cases the annotators disagree on. `web/guidelines.json` has a `disagreement` block: `reviewers` (names, matched by whole words against the session's name: "oana" matches Oana D., not Joana) and `min_annotations` (sessions with at least this many answers of the set count as annotators; reviewers never do). The relay reads that file from `guidelines_url` hourly (a cached copy offline). `GET /review?set=&session=` (with the key) returns `{set: "<set>@disagreement", cases}`: every case on which the annotators' answers differ, in manifest order, recomputed on every call; for anyone else, an empty list. The reviewer's decisions are posted to `/labels` under the set id `<set>@disagreement`, so they are stored apart from their own annotations and do not count in progress; only a reviewer may write there, and only cases in the list. The owner asked for nothing more: no sampling, no cap, no agreed cases mixed in; the reviewer does as many as they can. On the page a reviewer gets an Annotating / Disagreement switch above the review queue.
 
+**Private sets** (2026-12-07). `private_sets` in `relay.local.json` (git-ignored): `[{id, title, task, images, order}]`, a folder on the lab machine and a file listing the review order (else the folder's images, sorted). Rule 1 holds: their names, paths, titles and counts live only in that file, never in the repository. `GET /sets?session=` (with the key) lists them with their cases; `GET /image?set=&name=&session=` (with the key) sends one image, only a name in the set's list, `Cache-Control: private, no-store`; the page fetches it with the key and shows it as a blob. `/status` does not name them, and their `/progress` needs a session. Their answers stay on the lab machine: the backup leaves out `log/<private set>/` and `current/<private set>/`. Who may see them: any session (the owner's choice, 2026-12-07, knowing that anyone who types a full name can make one), and the page shows their file names as for the public set (the owner's choice). The answers allowed are the set's task's options in `guidelines.json`, so publish the page before restarting the relay with a new task. Disagreement works for them too; `min_annotations` is capped at the set's size.
+
 **Files** (in `data_dir`, outside the repository): `sessions.json` (names, created, key hashes), `log/<set>/<session>.jsonl` (every accepted answer, appended, never rewritten, with the receive time and a salted hash of the caller's IP), `current/<set>/<session>.json` (latest per image).
 
 **Backup.** Every `every_minutes` minutes, when something changed, one commit to the private dataset (`hf.repo`) with the changed files; `sessions.json` goes without the key hashes. A failed upload is retried; the files on the lab machine are the record. The token is a fine-grained token with write access to that dataset only, in `token_env` or `token_file` (mode 600), never printed.
@@ -143,7 +153,7 @@ review page (browser) --each answer--> Cloudflare tunnel, /api/retify/* only -->
 
 ## 8. Rules
 
-1. **Only EyePACS images may ever be published.** The owner's other data (any study cohort, any hospital photograph) must never be uploaded to Hugging Face, GitHub, or any other service, and must never appear in this repository: not as images, file names, paths, counts, or examples. `tools/make_dataset.py` refuses file names that are not EyePACS names (`<number>_left|right`); do not weaken that check. If you are unsure whether something is EyePACS, stop and ask.
+1. **Only EyePACS images may ever be published.** (Private sets are not published: the relay shows them to sessions from the lab machine, §7.) The owner's other data (any study cohort, any hospital photograph) must never be uploaded to Hugging Face, GitHub, or any other service, and must never appear in this repository: not as images, file names, paths, counts, or examples. `tools/make_dataset.py` refuses file names that are not EyePACS names (`<number>_left|right`); do not weaken that check. If you are unsure whether something is EyePACS, stop and ask.
 2. Images and answers never go into git. `.gitignore` excludes images, spreadsheets and label files; check `git status` before every commit.
 3. The code is MIT; the images are not covered by it and follow the EyePACS terms. Keep them in separate places, as now.
 4. Everything in this repository is in English: code, comments, docs, commit messages.

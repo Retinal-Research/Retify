@@ -1,22 +1,73 @@
 {
-  "_how_to_edit": "The words of the task on the review page come from this file: the question at the top, the sentence under it, the introduction in the welcome and in How to, the two answer buttons, and the guidelines. Edit it on GitHub (web/guidelines.json on the main branch) and commit: the page shows the change about a minute later. 'fine' and 'not_fine' are lists of items; 'short' is a few words for the bar above the photo, 'full' is a sentence for How to. 'notes' are more sentences for How to. Put **two stars** around words to make them bold. Keep it valid JSON: double quotes, a comma between items, none after the last. If the file is not valid, the page is not republished and keeps the last good version.",
-  "question": "Does the enhanced photo show only real vessels?",
-  "task": "A computer made the original photo (**A**) clearer (**B**). Choose **Yes** if every vessel in B is real, **No** if it made any up.",
-  "intro": "A computer made each poor photo of the eye clearer. Sometimes it makes up blood vessels that are not really there. For each case, please tell us whether the enhanced photo (**B**) shows only real vessels.",
-  "yes": "Yes — only real vessels",
-  "no": "No — made-up vessels",
-  "fine": [
-    { "short": "lost vessels", "full": "A vessel that faded or disappeared after enhancement." },
-    { "short": "new vessels that are real", "full": "A new vessel that is real, that is, you can find a faint trace of it in A or in the red-free close-up in D." },
-    { "short": "changes in color or brightness", "full": "Changes in color, brightness, contrast or sharpness, and a smoother or grainier background." }
-  ],
-  "not_fine": [
-    { "short": "made-up vessels", "full": "A vessel that is not in the original at all, not even faintly." }
-  ],
-  "notes": [
-    "The blue and red marks only show where to look; the computer can miss vessels or mark noise. Decide from the photos.",
-    "Not sure? Choose what you think is more likely and type “unsure” in the note."
-  ],
+  "_how_to_edit": "The words of each task on the review page come from this file. Every task under 'tasks' has: 'question' (the headline), 'task' (the sentence under it), 'intro' (the first paragraph of the welcome and of How to), 'panels' (How to's 'What you see'), 'steps' (the welcome's first steps), 'options' (the answer buttons, left to right: 'label' on the button, 'short' for the case bar and the counts, 'key' to press, 'tone' its color: yes, no, amber or violet), 'align' (\"columns\": each button sits under its column of the picture, so the picture needs as many columns as there are options), 'legend' (the colors of the vessel map, on the picture), and the guidelines: 'fine' and 'not_fine' (lists of items; 'short' is a few words for the bar above the photo, 'full' is a sentence for How to) and 'notes' (more sentences for How to). The answer saved is the option's place in the list, from 0. An image set names its task in its manifest ('task'); a set without one is 'hallucination'. Put **two stars** around words to make them bold. Edit it on GitHub (web/guidelines.json on the main branch) and commit: the page shows the change about a minute later. Keep it valid JSON: double quotes, a comma between items, none after the last. If the file is not valid, the page is not republished and keeps the last good version. Do not change the order or the number of a task's options once annotations exist: the saved answers are their places in the list.",
+  "tasks": {
+    "source": {
+      "question": "Where do the made-up vessels come from?",
+      "task": "Each column is one step of the enhancement. Compare each with the **original** (first column), then choose the button under the column where made-up vessels appear, or **No made-up vessels**.",
+      "intro": "A computer made each photo of the eye clearer in two ways, with **statistics** and with a **network**, and then with both. Sometimes a step makes up blood vessels that are not really there. For each case, please tell us which step made them up, if any.",
+      "panels": "Four columns, left to right: **the original**, **statistics only**, **network only**, and **statistics + network**, the final result. Rows, top to bottom: the photo; its **green channel**, where vessels show best; the vessels a computer traced (blue = vessel only after this step, red = vessel lost after this step, green = in both); and close-ups of the yellow boxes 1–4, in color and in the green channel.",
+      "steps": [
+        "Compare each enhanced column with the **original**, the first column.",
+        "The vessel maps in the third row show where to look: blue = vessel only after this step, red = vessel lost after this step. Decide from the photos, not from the colors."
+      ],
+      "options": [
+        { "label": "No made-up vessels", "short": "None", "key": "1", "tone": "yes" },
+        { "label": "From statistics", "short": "Statistics", "key": "2", "tone": "amber" },
+        { "label": "From the network", "short": "Network", "key": "3", "tone": "violet" },
+        { "label": "From both", "short": "Both", "key": "4", "tone": "no" }
+      ],
+      "align": "columns",
+      "legend": [
+        { "color": "#4096ff", "text": "Vessel only after this step" },
+        { "color": "#ff3c3c", "text": "Vessel lost after this step" },
+        { "color": "#2bd45a", "text": "In both" }
+      ],
+      "fine": [
+        { "short": "lost vessels", "full": "A vessel that faded or disappeared after a step." },
+        { "short": "new vessels that are real", "full": "A new vessel that is real, that is, you can find a faint trace of it in the original or in its green channel." },
+        { "short": "changes in color or brightness", "full": "Changes in color, brightness, contrast or sharpness, and a smoother or grainier background." }
+      ],
+      "not_fine": [
+        { "short": "made-up vessels", "full": "A vessel that is not in the original at all, not even faintly." }
+      ],
+      "notes": [
+        "**From both**: made-up vessels in the statistics column and in the network column.",
+        "The blue and red marks only show where to look; the computer can miss vessels or mark noise. Decide from the photos.",
+        "Not sure? Choose what you think is more likely and type “unsure” in the note."
+      ]
+    },
+    "hallucination": {
+      "question": "Does the enhanced photo show only real vessels?",
+      "task": "A computer made the original photo (**A**) clearer (**B**). Choose **Yes** if every vessel in B is real, **No** if it made any up.",
+      "intro": "A computer made each poor photo of the eye clearer. Sometimes it makes up blood vessels that are not really there. For each case, please tell us whether the enhanced photo (**B**) shows only real vessels.",
+      "panels": "**A** the original photo · **B** the enhanced photo · **C** the vessels a computer traced in both (blue = new vessel, red = lost vessel, green = in both) · **D** close-ups of the yellow boxes 1–4: original, enhanced, enhanced with outlines, and the original in red-free light, where vessels show best.",
+      "steps": [
+        "Compare the enhanced photo (**B**) with the original (**A**).",
+        "Panel **C** shows where to look: blue = new vessel, red = lost vessel. Decide from the photos, not from the colors."
+      ],
+      "options": [
+        { "label": "Yes — only real vessels", "short": "Yes", "key": "y", "tone": "yes" },
+        { "label": "No — made-up vessels", "short": "No", "key": "n", "tone": "no" }
+      ],
+      "legend": [
+        { "color": "#4096ff", "text": "New vessel" },
+        { "color": "#ff3c3c", "text": "Lost vessel" },
+        { "color": "#2bd45a", "text": "In both" }
+      ],
+      "fine": [
+        { "short": "lost vessels", "full": "A vessel that faded or disappeared after enhancement." },
+        { "short": "new vessels that are real", "full": "A new vessel that is real, that is, you can find a faint trace of it in A or in the red-free close-up in D." },
+        { "short": "changes in color or brightness", "full": "Changes in color, brightness, contrast or sharpness, and a smoother or grainier background." }
+      ],
+      "not_fine": [
+        { "short": "made-up vessels", "full": "A vessel that is not in the original at all, not even faintly." }
+      ],
+      "notes": [
+        "The blue and red marks only show where to look; the computer can miss vessels or mark noise. Decide from the photos.",
+        "Not sure? Choose what you think is more likely and type “unsure” in the note."
+      ]
+    }
+  },
   "disagreement": {
     "_how_to_edit": "Who settles disagreements. 'reviewers': names, matched by whole words against the name a reviewer typed (\"oana\" matches Oana Dumitrascu, not Joana); they get an Annotating / Disagreement switch, and Disagreement lists every case the annotators disagree on. 'min_annotations': annotators are counted when they have at least this many annotations.",
     "reviewers": ["oana"],

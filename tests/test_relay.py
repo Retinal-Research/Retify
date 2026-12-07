@@ -11,6 +11,7 @@ import time
 import types
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -244,6 +245,100 @@ class ReviewTest(unittest.TestCase):
         # the progress of the set counts annotations, not decisions
         _, prog, _ = self.call("GET", "/progress?set=s1")
         self.assertEqual(len(prog["reviewers"]), 3)
+
+
+class PrivateTest(unittest.TestCase):
+    """A private image set: a folder on the lab machine, shown only to sessions, its answers never backed up,
+    and a task with four options (from guidelines.json)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        data = self.tmp / "data"
+        data.mkdir()
+        (data / "manifest.json").write_text(json.dumps({"sets": [{"id": "s1", "dir": "a/", "cases": ["1_left.jpg", "2_right.jpg"]}]}))
+        images = self.tmp / "private"
+        images.mkdir()
+        for n in ("b.jpg", "a.jpg", "unlisted.jpg"):
+            (images / n).write_bytes(b"\xff\xd8 picture " + n.encode())
+        (self.tmp / "secret.txt").write_text("not an image of the set")
+        order = self.tmp / "order.txt"
+        order.write_text("b.jpg\na.jpg\nmissing.jpg\n")
+        guide = self.tmp / "guidelines.json"
+        guide.write_text(json.dumps({"tasks": {"source": {"options": [{"label": x} for x in "wxyz"]}, "hallucination": {}}}))
+        self.s = {**relay.DEFAULTS, "data_url": data.as_uri() + "/", "data_dir": str(self.tmp / "answers"),
+                  "origins": [PAGE], "port": 0, "guidelines_url": str(guide),
+                  "private_sets": [{"id": "p1", "title": "Private", "task": "source", "images": str(images), "order": str(order)}]}
+        self.store = relay.Store(self.s)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), relay.make_handler(self.store, relay.Limiter(self.s), self.s))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}/api/retify"
+        _, self.me, _ = self.call("POST", "/sessions", {"name": "Private Viewer"})
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    call = RelayTest.call
+
+    def raw(self, path, key=""):
+        req = urllib.request.Request(self.base + path, headers={"Origin": PAGE, "X-Retify-Key": key})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.read(), r.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), e.headers
+
+    def test_listed_only_for_sessions(self):
+        _, status, _ = self.call("GET", "/status")
+        self.assertEqual(status["sets"], ["s1"])
+        self.assertEqual(self.call("GET", "/sets?session=" + self.me["id"])[0], 403)
+        st, r, _ = self.call("GET", "/sets?session=" + self.me["id"], key=self.me["key"])
+        self.assertEqual(st, 200)
+        self.assertEqual(r["sets"], [{"id": "p1", "title": "Private", "task": "source", "cases": ["b.jpg", "a.jpg"], "private": True}])
+        self.assertEqual(self.call("GET", "/progress?set=p1")[0], 403)
+        self.assertEqual(self.call("GET", f"/progress?set=p1&session={self.me['id']}", key=self.me["key"])[0], 200)
+
+    def test_images_for_sessions_only(self):
+        q = f"/image?set=p1&session={self.me['id']}&name="
+        self.assertEqual(self.raw(q + "a.jpg")[0], 403)
+        st, body, h = self.raw(q + "a.jpg", self.me["key"])
+        self.assertEqual((st, body, h["Content-Type"]), (200, b"\xff\xd8 picture a.jpg", "image/jpeg"))
+        self.assertIn("no-store", h["Cache-Control"])
+        for name in ("unlisted.jpg", "../secret.txt", "missing.jpg"):
+            self.assertEqual(self.raw(q + urllib.parse.quote(name), self.me["key"])[0], 404, name)
+        self.assertEqual(self.raw(f"/image?set=s1&session={self.me['id']}&name=1_left.jpg", self.me["key"])[0], 404)
+
+    def test_options_of_the_task(self):
+        ans = lambda s, c, v: self.call("POST", "/labels", {"set": s, "session": self.me["id"], "answers": [
+            {"image": c, "hallucination": v, "note": "", "time": "2026-12-07T10:00:00"}]}, key=self.me["key"])[0]
+        self.assertEqual(ans("p1", "a.jpg", 3), 200)
+        self.assertEqual(ans("p1", "a.jpg", 4), 400)
+        self.assertEqual(ans("s1", "1_left.jpg", 1), 200)
+        self.assertEqual(ans("s1", "1_left.jpg", 2), 400)
+
+    def test_private_answers_are_not_backed_up(self):
+        for s, c in (("p1", "a.jpg"), ("s1", "1_left.jpg")):
+            self.call("POST", "/labels", {"set": s, "session": self.me["id"], "answers": [
+                {"image": c, "hallucination": 1, "note": "", "time": "2026-12-07T10:00:00"}]}, key=self.me["key"])
+        commits = []
+
+        class FakeApi:
+            def create_commit(self, repo, ops, **kw):
+                commits.append(sorted(o.path_in_repo for o in ops))
+
+        class Op:
+            def __init__(self, path, data):
+                self.path_in_repo, self.data = path, data
+
+        sys.modules["huggingface_hub"] = types.SimpleNamespace(HfApi=FakeApi, CommitOperationAdd=Op)
+        relay.time.sleep, real_sleep = (lambda s: real_sleep(0.05)), relay.time.sleep
+        try:
+            relay.Backup(self.store, {**self.s, "hf": {**self.s["hf"], "repo": "x/y"}}).start()
+            real_sleep(0.5)
+        finally:
+            relay.time.sleep = real_sleep
+        self.assertEqual(commits, [["current/s1/%s.json" % self.me["id"], "log/s1/%s.jsonl" % self.me["id"], "sessions.json"]])
+        self.assertTrue((self.tmp / "answers" / "current" / "p1" / f"{self.me['id']}.json").exists())
 
 
 if __name__ == "__main__":

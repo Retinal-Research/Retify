@@ -18,6 +18,10 @@ that reviewers judge each case independently, and never session ids (an id is en
 session). Names in it are masked, as the owner chose ("Tina" -> "Ti*a", "Sai" -> "S*i"): enough for
 the team to recognise each other, not the full name.
 
+Private image sets ("private_sets" in the settings) are image folders on this machine that must never be
+published: the relay lists their cases and sends their images only to a browser that has entered a session, and
+their answers stay on this machine (the Hugging Face backup leaves them out).
+
 Files in data_dir (outside the repository):
   sessions.json                       sessions: id, name, created, hashes of their keys
   log/<set>/<session>.jsonl           every accepted answer, appended
@@ -63,9 +67,12 @@ DEFAULTS = {
     "answers_per_day": 5000,            # per IP
     "sessions_per_day": 50,             # new sessions per IP
     "hf": {"repo": "", "token_env": "RETIFY_HF_TOKEN", "token_file": "", "every_minutes": 5},
-    # the page's guidelines.json, whose "disagreement" part names the reviewers who settle disagreements
+    # the page's guidelines.json: its "tasks" give each task's options, its "disagreement" part names the reviewers
     "guidelines_url": "https://retinal-research.github.io/Retify/guidelines.json",
+    # image folders on this machine, never published: [{"id", "title", "task", "images": folder, "order": file}]
+    "private_sets": [],
 }
+IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 REVIEW = "@disagreement"  # a set id with this ending holds a reviewer's decisions on that set's disagreements
 
 
@@ -124,31 +131,71 @@ class Store:
         self.dirty: set[Path] = set()
         self.cases: dict[str, set[str]] = {}
         self.order: dict[str, list[str]] = {}
+        self.private: dict[str, dict] = {}  # id -> {"title", "task", "images": Path}
+        self.tasks: dict[str, str] = {}  # set id -> its task in guidelines.json
         self.manifest_at = 0.0
         self.guide: dict = {}
         self.guide_at = 0.0
 
     # ---------------------------------------------------------------- the image sets
     def sets(self) -> dict[str, set[str]]:
-        """The cases of each set, from the data folder's manifest (fetched again every hour)."""
+        """The cases of each set: the data folder's manifest (fetched again every hour) and the private sets."""
         if time.time() - self.manifest_at > 3600 or not self.cases:
             cache = self.dir / "manifest.json"
-            try:
-                with urllib.request.urlopen(self.s["data_url"].rstrip("/") + "/manifest.json", timeout=20) as r:
-                    m = json.loads(r.read())
-                cache.write_text(json.dumps(m))
-            except Exception as e:  # offline: the last copy will do
-                if not cache.exists():
-                    raise HttpError(503, f"the image list is not reachable ({e})")
-                m = json.loads(cache.read_text())
-            self.order = {x["id"]: list(x["cases"]) for x in m.get("sets", [])}
-            self.cases = {k: set(v) for k, v in self.order.items()}
+            m = {}
+            if self.s.get("data_url"):
+                try:
+                    with urllib.request.urlopen(self.s["data_url"].rstrip("/") + "/manifest.json", timeout=20) as r:
+                        m = json.loads(r.read())
+                    cache.write_text(json.dumps(m))
+                except Exception as e:  # offline: the last copy will do
+                    if not cache.exists() and not self.s.get("private_sets"):
+                        raise HttpError(503, f"the image list is not reachable ({e})")
+                    m = json.loads(cache.read_text()) if cache.exists() else {}
+            order = {x["id"]: list(x["cases"]) for x in m.get("sets", [])}
+            tasks = {x["id"]: x.get("task") or "hallucination" for x in m.get("sets", [])}
+            private = {}
+            for x in self.s.get("private_sets") or []:
+                images = Path(x["images"]).expanduser()
+                if x.get("order"):
+                    names = [n.strip() for n in Path(x["order"]).expanduser().read_text(encoding="utf-8").splitlines() if n.strip()]
+                else:
+                    names = sorted(p.name for p in images.iterdir() if p.suffix.lower() in IMAGE_TYPES)
+                order[x["id"]] = [n for n in names if (images / n).is_file()]
+                tasks[x["id"]] = x.get("task") or "hallucination"
+                private[x["id"]] = {"title": x.get("title") or x["id"], "task": tasks[x["id"]], "images": images}
+            self.order, self.tasks, self.private = order, tasks, private
+            self.cases = {k: set(v) for k, v in order.items()}
             self.manifest_at = time.time()
         return self.cases
 
+    def is_private(self, set_id: str) -> bool:
+        self.sets()
+        return set_id.removesuffix(REVIEW) in self.private
+
+    def private_sets(self) -> list[dict]:
+        self.sets()
+        return [{"id": k, "title": v["title"], "task": v["task"], "cases": self.order[k], "private": True}
+                for k, v in self.private.items()]
+
+    def image(self, set_id: str, name: str) -> tuple[bytes, str]:
+        """An image of a private set, by its name in the set's list (nothing else in the folder is reachable)."""
+        if not self.is_private(set_id) or name not in self.sets().get(set_id, ()):
+            raise HttpError(404, "no such image")
+        p = self.private[set_id]["images"] / name
+        return p.read_bytes(), IMAGE_TYPES.get(p.suffix.lower(), "application/octet-stream")
+
+    def values(self, set_id: str) -> int:
+        """How many answers a case of the set has: its task's options in guidelines.json (2 when it lists none)."""
+        self.sets()
+        task = self.tasks.get(set_id.removesuffix(REVIEW), "hallucination")
+        t = (self.guidelines().get("tasks") or {}).get(task) or {}
+        opts = t.get("options") if isinstance(t, dict) else None
+        return len(opts) if isinstance(opts, list) and len(opts) >= 2 else 2
+
     # ---------------------------------------------------------------- disagreements
-    def review_settings(self) -> dict:
-        """The "disagreement" part of the page's guidelines.json (fetched again every hour; the last copy offline)."""
+    def guidelines(self) -> dict:
+        """The page's guidelines.json (fetched again every hour; the last copy offline)."""
         if time.time() - self.guide_at > 3600:
             cache = self.dir / "guidelines.json"
             url = str(self.s.get("guidelines_url") or "")
@@ -161,10 +208,14 @@ class Store:
                 cache.write_text(json.dumps(g))
             except Exception:
                 g = json.loads(cache.read_text()) if cache.exists() else {}
-            d = g.get("disagreement") if isinstance(g, dict) else None
-            self.guide = d if isinstance(d, dict) else {}
+            self.guide = g if isinstance(g, dict) else {}
             self.guide_at = time.time()
         return self.guide
+
+    def review_settings(self) -> dict:
+        """The "disagreement" part of guidelines.json."""
+        d = self.guidelines().get("disagreement")
+        return d if isinstance(d, dict) else {}
 
     def is_reviewer(self, sid: str) -> bool:
         """Whether a session's name has every word of one of the reviewer names in guidelines.json ("oana")."""
@@ -180,6 +231,7 @@ class Store:
         choice: all of them, nothing mixed in; the reviewer does as many as they can). Annotators are the
         sessions with at least min_annotations annotations of the set, the reviewers excepted."""
         least = int(self.review_settings().get("min_annotations", 500))
+        least = max(1, min(least, len(self.order.get(set_id) or [])))  # a set smaller than that: all its cases
         with self.lock:
             annotators = [o for o in self.sessions if not self.is_reviewer(o) and self.answered(o, set_id) >= least]
             labels = [self._current(set_id, o) for o in annotators]
@@ -270,13 +322,14 @@ class Store:
 
     def put(self, set_id: str, sid: str, answers: list[dict], ip: str) -> int:
         cases = self.cases_for(set_id, sid)
+        n = self.values(set_id)
         clean = []
         for a in answers:
             if not isinstance(a, dict) or a.get("image") not in cases:
                 raise HttpError(400, "every answer names an image of the set")
             v, note, t = a.get("hallucination"), a.get("note") or "", a.get("time")
-            if v not in (0, 1, None) or isinstance(v, bool):
-                raise HttpError(400, "hallucination is 0, 1 or null")
+            if isinstance(v, bool) or not (v is None or (isinstance(v, int) and 0 <= v < n)):
+                raise HttpError(400, f"hallucination is null or 0 to {n - 1}")
             if not isinstance(note, str) or len(note) > MAX_NOTE:
                 raise HttpError(400, f"a note of at most {MAX_NOTE} characters")
             if not isinstance(t, str) or not TIME.match(t):
@@ -385,6 +438,10 @@ class Backup(threading.Thread):
             time.sleep(every)
             with self.store.lock:
                 changed, self.store.dirty = set(self.store.dirty), set()
+            # the answers of private sets stay on this machine
+            changed = {p for p in changed if not (len(p.relative_to(self.store.dir).parts) > 1
+                                                  and self.store.is_private(p.relative_to(self.store.dir).parts[1]))}
+            with self.store.lock:
                 public = {sid: {k: v for k, v in x.items() if k != "keys"} for sid, x in self.store.sessions.items()}
             if not changed:
                 continue
@@ -440,6 +497,18 @@ def make_handler(store: Store, limiter: Limiter, s: dict):
             self.end_headers()
             self.wfile.write(data)
 
+        def send_bytes(self, data: bytes, kind: str):
+            self.send_response(200)
+            origin = self.headers.get("Origin", "")
+            if origin and allowed(origin):
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+            self.send_header("Content-Type", kind)
+            self.send_header("Cache-Control", "private, no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
         def body(self) -> dict:
             n = int(self.headers.get("Content-Length") or 0)
             if n > MAX_BODY:
@@ -464,15 +533,21 @@ def make_handler(store: Store, limiter: Limiter, s: dict):
             ip = self.ip()
             limiter.take(ip)
             if method == "GET" and path == "/status":
-                return {"ok": True, "version": VERSION, "sets": sorted(store.sets())}
+                return {"ok": True, "version": VERSION, "sets": sorted(k for k in store.sets() if not store.is_private(k))}
             if method == "GET" and path == "/progress":
                 sid = q.get("session", "")
-                if sid:  # only a browser holding that session's key learns which row is its own
+                if store.is_private(q.get("set", "")):  # a private set: only for a browser in a session
+                    store.check(sid, self.headers.get("X-Retify-Key", ""))
+                elif sid:  # only a browser holding that session's key learns which row is its own
                     try:
                         store.check(sid, self.headers.get("X-Retify-Key", ""))
                     except HttpError:
                         sid = ""
                 return store.progress(q.get("set", ""), sid)
+            if method == "GET" and path == "/sets":
+                # the private sets, with their cases, for a browser in a session
+                store.check(q.get("session", ""), self.headers.get("X-Retify-Key", ""))
+                return {"sets": store.private_sets()}
             if method == "POST" and path == "/sessions/find":
                 name = str(self.body().get("name", ""))[:MAX_NAME]
                 return {"matches": store.find(name)}
@@ -512,6 +587,15 @@ def make_handler(store: Store, limiter: Limiter, s: dict):
 
         def run(self, method: str):
             try:
+                u = urlparse(self.path)
+                if method == "GET" and u.path == PREFIX + "/image":  # an image of a private set, for a session
+                    origin = self.headers.get("Origin")
+                    if origin and not allowed(origin):
+                        raise HttpError(403, "this page may not use the relay")
+                    limiter.take(self.ip())
+                    q = {k: v[0] for k, v in parse_qs(u.query).items()}
+                    store.check(q.get("session", ""), self.headers.get("X-Retify-Key", ""))
+                    return self.send_bytes(*store.image(q.get("set", ""), q.get("name", "")))
                 self.send(200, self.handle_one(method))
             except HttpError as e:
                 self.send(e.status, {"error": str(e)})
@@ -542,8 +626,8 @@ def make_handler(store: Store, limiter: Limiter, s: dict):
 def settings(path: Path) -> dict:
     s = {**DEFAULTS, **json.loads(path.read_text(encoding="utf-8"))}
     s["hf"] = {**DEFAULTS["hf"], **s.get("hf", {})}
-    if not s["data_url"] or not s["data_dir"]:
-        sys.exit(f"{path}: data_url and data_dir are required")
+    if not (s["data_url"] or s["private_sets"]) or not s["data_dir"]:
+        sys.exit(f"{path}: data_dir, and data_url or private_sets, are required")
     return s
 
 

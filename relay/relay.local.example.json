@@ -4,5 +4,9 @@
   "host": "127.0.0.1",
   "port": 8096,
   "origins": ["https://retinal-research.github.io"],
-  "hf": {"repo": "hwang714/retify-labels", "token_env": "RETIFY_HF_TOKEN", "token_file": "~/.config/retify/hf-token", "every_minutes": 5}
+  "hf": {"repo": "hwang714/retify-labels", "token_env": "RETIFY_HF_TOKEN", "token_file": "~/.config/retify/hf-token", "every_minutes": 5},
+  "private_sets": [
+    {"id": "example-private", "title": "A private image set", "task": "source",
+     "images": "~/private-images/images", "order": "~/private-images/order.txt"}
+  ]
 }

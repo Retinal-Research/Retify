@@ -1,4 +1,6 @@
-// Retify hallucination review, a static page: the images come from a data folder (manifest.json + images).
+// Retify hallucination review, a static page: the images come from a data folder (manifest.json + images),
+// and, for a reviewer in a session, from the private sets the relay keeps on the lab machine. Each set is one tab;
+// its task (guidelines.json "tasks") gives the words, the answer buttons, the legend and the guidelines.
 // Every answer is kept in this browser (localStorage). With a relay (RETIFY_LABELS_URL, the lab's server) the
 // reviewer also gives a name, and the answers are sent to the lab as they are made, so they can continue on
 // any computer and everyone sees everyone's progress (never their answers). Without one, answers leave the
@@ -8,14 +10,35 @@ const params = new URLSearchParams(location.search);
 const DATA = (params.get("data") || window.RETIFY_DATA_URL || "").replace(/\/?$/, "/");
 const RELAY = (params.get("relay") || window.RETIFY_LABELS_URL || "").replace(/\/+$/, "");
 let set = null, files = [], lab = {}, i = 0, filt = "all";
+let G = {}, task = null, sets = [];   // guidelines.json; the task of the set; every set, one tab each
 // Annotating: the set's cases. Disagreement (only for the reviewers named in guidelines.json): the reviewer's own
 // list of cases the annotators disagree on, whose answers are kept apart, under "<set>@disagreement"
 let mode = "annotate", reviewList = [];
 const active = () => set.id + (mode === "disagreement" ? "@disagreement" : "");
 let me = null;          // the reviewer's session on the relay: {id, name, key}
 
-const st = (f) => (lab[f] && lab[f].hallucination != null ? (lab[f].hallucination ? "n" : "y") : "p");
-const imgUrl = (f) => DATA + set.dir + encodeURIComponent(f);
+// a case's state: "p" to do, else "v<answer>"; an answer is the option's place in the task's list
+const st = (f) => (lab[f] && lab[f].hallucination != null ? "v" + lab[f].hallucination : "p");
+const opts = () => task.options;
+const tone = (s) => (s === "p" ? "" : "t-" + ((opts()[+s.slice(1)] || {}).tone || "no"));
+// the image of a case: from the data folder, or for a private set from the relay, with the session's key
+const blobs = new Map();
+function imgSrc(f) {
+  if (!set.private) return Promise.resolve(DATA + set.dir + encodeURIComponent(f));
+  if (blobs.has(f)) { const p = blobs.get(f); blobs.delete(f); blobs.set(f, p); return p; }
+  const p = fetch(RELAY + "/image?set=" + encodeURIComponent(set.id) + "&name=" + encodeURIComponent(f) + "&session=" + (me ? me.id : ""),
+    { headers: me ? { "X-Retify-Key": me.key } : {}, cache: "no-store" })
+    .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.blob(); })
+    .then((b) => URL.createObjectURL(b));
+  blobs.set(f, p);
+  p.catch(() => blobs.delete(f));
+  while (blobs.size > 5) {   // the last few only; the one on screen is always the newest
+    const [k, old] = blobs.entries().next().value;
+    blobs.delete(k);
+    old.then((u) => setTimeout(() => URL.revokeObjectURL(u), 60000), () => {});
+  }
+  return p;
+}
 const key = () => "retify.labels." + active() + (me ? "." + me.id : "");
 
 function nextTodo(from) {
@@ -40,11 +63,14 @@ function restore() {
 }
 
 function stats() {
-  const n = files.length, y = files.filter((f) => st(f) === "y").length, no = files.filter((f) => st(f) === "n").length;
-  $("ntotal").textContent = n; $("pdone").textContent = y + no + " / " + n;
-  $("pyes").textContent = y; $("pno").textContent = no; $("pleft").textContent = n - y - no;
-  $("pbar").style.width = (n ? (100 * (y + no)) / n : 0) + "%";
-  return n - y - no;
+  const n = files.length, count = opts().map((o, v) => files.filter((f) => st(f) === "v" + v).length);
+  const done = count.reduce((a, b) => a + b, 0);
+  $("ntotal").textContent = n; $("pdone").textContent = done + " / " + n;
+  const C = $("pcounts"); C.replaceChildren();
+  opts().forEach((o, v) => { const sp = document.createElement("span"); const b = document.createElement("b"); b.textContent = count[v]; sp.append(o.short + " ", b); C.append(sp); });
+  const left = document.createElement("span"), lb = document.createElement("b"); lb.textContent = n - done; left.append("Left ", lb); C.append(left);
+  $("pbar").style.width = (n ? (100 * done) / n : 0) + "%";
+  return n - done;
 }
 function list() {
   const L = $("list"); L.innerHTML = "";
@@ -52,7 +78,7 @@ function list() {
     const s = st(f);
     if (filt !== "all" && s !== filt) return;
     const b = document.createElement("button");
-    b.className = "c " + (s === "p" ? "" : s) + (k === i ? " cur" : "");
+    b.className = "c " + tone(s) + (k === i ? " cur" : "");
     b.textContent = k + 1; b.title = f; b.onclick = () => go(k);
     L.appendChild(b);
   });
@@ -65,14 +91,19 @@ function show() {
   $("title").textContent = "Case " + (i + 1) + " / " + files.length;
   $("fname").textContent = f.replace(/\.[^.]+$/, "");
   const s = st(f);
-  $("state").className = "state " + s;
-  $("state").textContent = s === "y" ? "Annotated: Yes" : s === "n" ? "Annotated: No" : "To do";
-  $("img").src = imgUrl(f);
+  $("state").className = "state " + (s === "p" ? "p" : tone(s));
+  $("state").textContent = s === "p" ? "To do" : "Annotated: " + (opts()[+s.slice(1)] || {}).short;
+  if (shown !== f) {   // until the case's own image is on screen, it cannot be annotated
+    shown = f; ready = false; $("card").classList.add("loading");
+    $("img").removeAttribute("src");
+    imgSrc(f).then((u) => { if (files[i] === f) $("img").src = u; })
+      .catch(() => { if (files[i] === f) save("This image did not load — check the connection, then click Next and Previous", true); });
+  }
   resetView();
-  $("yes").classList.toggle("sel", s === "y"); $("no").classList.toggle("sel", s === "n");
+  document.querySelectorAll("#opts button").forEach((b) => b.classList.toggle("sel", s === "v" + b.dataset.v));
   $("note").value = (lab[f] && lab[f].note) || "";
   $("prev").disabled = i === 0; $("next").disabled = i === files.length - 1;
-  if (files[i + 1]) new Image().src = imgUrl(files[i + 1]);
+  if (files[i + 1]) imgSrc(files[i + 1]).then((u) => { if (!set.private) new Image().src = u; }, () => {});
   stats(); list();
 }
 function finished() {
@@ -80,8 +111,10 @@ function finished() {
   $("donemsg").innerHTML = me ? "Your annotations are saved. Downloading a copy is optional."
     : "Please <b>download your annotations</b> and send the file back to us.";
 }
+let shown = null, ready = false;
 function go(k) { if (k < 0 || k >= files.length) return; i = k; show(); }
 function answer(v) {
+  if (!ready || !(v >= 0 && v < opts().length)) return;
   const f = files[i];
   lab[f] = { hallucination: v, note: $("note").value.slice(0, 500), time: new Date().toISOString().slice(0, 19) };
   store([f]);
@@ -91,7 +124,8 @@ function answer(v) {
 }
 
 // ---------- download / load answers ----------
-const HEAD = ["no", "image", "hallucination (1 = made-up vessels / N, 0 = only real vessels / Y)", "note", "annotated_at"];
+const HEAD = ["no", "image", "hallucination", "note", "annotated_at"];   // the third header says what the numbers mean, per task
+const head = () => [HEAD[0], HEAD[1], "hallucination (" + opts().map((o, v) => v + " = " + o.label).join(", ") + ")", HEAD[3], HEAD[4]];
 function rows() {
   return files.map((f, k) => { const r = lab[f] || {}; return [k + 1, f, r.hallucination ?? "", r.note || "", r.time || ""]; });
 }
@@ -103,8 +137,8 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 const dl = {
-  xlsx: () => download(XLSX_MINI.write([HEAD, ...rows()], [6, 26, 44, 40, 21], "labels"), fname("xlsx")),
-  csv: () => download(new Blob(["﻿" + [HEAD, ...rows()].map((r) => r.map((v) => /[",\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v).join(",")).join("\r\n")],
+  xlsx: () => download(XLSX_MINI.write([head(), ...rows()], [6, 26, 44, 40, 21], "labels"), fname("xlsx")),
+  csv: () => download(new Blob(["﻿" + [head(), ...rows()].map((r) => r.map((v) => /[",\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v).join(",")).join("\r\n")],
     { type: "text/csv" }), fname("csv")),
   json: () => download(new Blob([JSON.stringify({ set: active(), data: DATA, exported_at: new Date().toISOString(), labels: lab }, null, 1)],
     { type: "application/json" }), fname("json")),
@@ -137,7 +171,7 @@ function fromRows(r) {             // spreadsheet rows -> labels; columns found 
   const out = {};
   for (const row of r.slice(1)) {
     const f = String(row[ci] || "").trim(), v = String(row[hi] ?? "").trim();
-    if (!f || (v !== "0" && v !== "1")) continue;
+    if (!f || !/^\d$/.test(v) || +v >= opts().length) continue;
     out[f] = { hallucination: +v, note: ni >= 0 ? String(row[ni] || "") : "", time: ti >= 0 ? String(row[ti] || "") : "" };
   }
   return out;
@@ -155,7 +189,7 @@ async function load(file) {
     let n = 0, skip = 0;
     const took = [];
     for (const [f, r] of Object.entries(got)) {
-      if (!known.has(f) || ![0, 1, null].includes(r.hallucination)) { skip++; continue; }
+      if (!known.has(f) || !(r.hallucination === null || (Number.isInteger(r.hallucination) && r.hallucination >= 0 && r.hallucination < opts().length))) { skip++; continue; }
       if (!lab[f] || lab[f].hallucination == null || (r.time || "") >= (lab[f].time || "")) { lab[f] = r; n++; took.push(f); }
     }
     store(took);
@@ -276,6 +310,8 @@ async function sync() {
 async function join(s) {
   me = s;
   try { localStorage.setItem("retify.session", JSON.stringify(me)); } catch (e) { /* this tab only */ }
+  // the private sets come only with a session: when the page opened without one, open it again to show them
+  if (!sets.some((x) => x.private) && (await privateSets()).length) return location.reload();
   mode = "annotate"; files = set.cases; reviewList = [];
   showWho();
   showModes();
@@ -341,6 +377,13 @@ async function enter(why) {
   if (!me) { local(); welcome(); }
 }
 function local() {
+  if (set.private) {   // a private set needs a session: go to the first one that does not
+    const pub = sets.find((x) => !x.private);
+    try { localStorage.removeItem("retify.session"); } catch (e) { /* fine */ }
+    if (pub) { params.set("set", pub.id); location.search = params.toString(); }
+    else fail("These images are shown only to reviewers who type their name. Please reload the page and type your name.");
+    return;
+  }
   me = null;
   mode = "annotate"; files = set.cases; reviewList = [];
   showModes();
@@ -409,8 +452,6 @@ $("sessfind").onclick = findSession;
 $("sesslocal").onclick = () => { $("sessbox").hidden = true; if (asked) { asked(null); asked = null; } };
 
 // ---------- wiring ----------
-$("yes").onclick = () => answer(0);
-$("no").onclick = () => answer(1);
 $("prev").onclick = () => go(i - 1);
 $("next").onclick = () => go(i + 1);
 $("nextp").onclick = () => { const k = nextTodo(i + 1); if (k >= 0) go(k); };
@@ -423,11 +464,17 @@ $("note").oninput = () => {
     store([f]);
   }, 500);
 };
-document.querySelectorAll("#filter button").forEach((b) => (b.onclick = () => {
-  filt = b.dataset.f;
-  document.querySelectorAll("#filter button").forEach((x) => x.classList.toggle("on", x === b));
-  list();
-}));
+// the filter: All, To do, and one per option
+function filters() {
+  const F = $("filter"); F.replaceChildren();
+  [["all", "All"], ["p", "To do"], ...opts().map((o, v) => ["v" + v, o.short])].forEach(([f, t]) => {
+    const b = document.createElement("button");
+    b.dataset.f = f; b.textContent = t; b.classList.toggle("on", f === filt);
+    b.onclick = () => { filt = f; F.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); list(); };
+    F.append(b);
+  });
+  F.style.gridTemplateColumns = "repeat(" + Math.min(4, F.children.length) + ",1fr)";
+}
 $("go").onkeydown = (e) => {
   if (e.key !== "Enter") return;
   const v = $("go").value.trim();
@@ -454,6 +501,15 @@ function applyView() {
   view.y = place(view.y, fit.h * view.s, H);
   im.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.s})`;
   $("resetview").disabled = view.s === 1;
+  // a task whose buttons sit under the picture's columns: the buttons take the width of the whole picture
+  // (each at least 120 px: on a small picture they widen about its middle, still one per column, left to right)
+  if ($("caseview").classList.contains("cols")) {
+    const box = document.querySelector(".answer").getBoundingClientRect();
+    const w = Math.min(box.width, Math.max(fit.w, 120 * opts().length));
+    const mid = st.getBoundingClientRect().left - box.left + W / 2;
+    const left = Math.min(box.width - w, Math.max(0, mid - w / 2));
+    for (const el of [$("opts"), $("note")]) { el.style.width = w + "px"; el.style.marginLeft = left + "px"; }
+  }
 }
 function resetView() { view = { s: 1, x: 0, y: 0 }; applyView(); }
 $("stage").addEventListener("wheel", (e) => {
@@ -527,52 +583,100 @@ function guideItem(cls, label, text) {
   li.append(rich(document.createElement("span"), text));
   return li;
 }
-async function guidelines() {
-  try {
-    const r = await fetch("guidelines.json", { cache: "no-cache" });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const g = await r.json();
-    const items = (k) => (Array.isArray(g[k]) ? g[k] : []).filter((x) => x && typeof (x.short || x.full) === "string");
-    const fine = items("fine"), bad = items("not_fine");
-    const notes = (Array.isArray(g.notes) ? g.notes : []).filter((x) => typeof x === "string");
-    if (!fine.length && !bad.length) throw new Error("it lists no guidelines");
-    // the question, the sentence under it, the introduction, the two buttons
-    const text = (k, fallback) => (typeof g[k] === "string" && g[k].trim() ? g[k] : fallback);
-    $("question").textContent = text("question", "");
-    rich($("task"), text("task", ""));
-    document.querySelectorAll(".intro").forEach((el) => rich(el, text("intro", "")));
-    $("yeslabel").textContent = text("yes", "Yes");
-    $("nolabel").textContent = text("no", "No");
-    const short = (list) => list.map((x) => x.short || x.full);
-    // the bar above the photo: the short forms
-    const line = (cls, label, list) => {
-      const d = document.createElement("div");
-      d.className = cls;
-      const b = document.createElement("b");
-      b.textContent = label;
-      d.append(b, " " + short(list).join(" · "));
-      return d;
-    };
-    $("rules").replaceChildren(line("ok", "✓ Fine:", fine), line("bad", "✗ Not fine:", bad));
-    // How to: the full forms, then the notes
-    $("guide").replaceChildren(...fine.map((x) => guideItem("ok", "Fine:", x.full || x.short)),
-      ...bad.map((x) => guideItem("bad", "Not fine:", x.full || x.short)), ...notes.map((t) => guideItem("", "", t)));
-    // the welcome: the short forms in a sentence
-    const w = $("welcomerules");
-    w.replaceChildren();
-    const say = (label, list) => { const b = document.createElement("b"); b.textContent = label; w.append(b, " " + short(list).join(", ") + ". "); };
-    if (fine.length) say("Fine:", fine);
-    if (bad.length) say("Not fine:", bad);
-  } catch (e) {
-    const msg = "The guidelines could not be loaded (" + e.message + "). Please reload the page.";
-    $("question").textContent = "The task could not be loaded";
-    $("task").textContent = msg;
-    $("rules").replaceChildren(Object.assign(document.createElement("div"), { textContent: msg }));
-    $("guide").replaceChildren(guideItem("", "", msg));
-    $("welcomerules").textContent = msg;
-  }
+// the task of the current set, from guidelines.json: the words, the answer buttons, the legend, the guidelines
+const DEFAULT_OPTIONS = [{ label: "Yes", short: "Yes", key: "y", tone: "yes" }, { label: "No", short: "No", key: "n", tone: "no" }];
+function taskOf(id) {
+  const t = (G.tasks || {})[id || "hallucination"];
+  const ok = t && typeof t === "object";
+  const options = ok && Array.isArray(t.options) ? t.options.filter((o) => o && typeof o.label === "string") : [];
+  return { ...(ok ? t : {}), options: options.length >= 2 ? options.map((o) => ({ short: o.label, ...o })) : DEFAULT_OPTIONS, found: ok };
 }
-guidelines();
+function kbd(k) { const e = document.createElement("kbd"); e.textContent = String(k).toUpperCase(); return e; }
+function applyTask() {
+  task = taskOf(set.task);
+  const t = task;
+  const text = (k) => (typeof t[k] === "string" ? t[k] : "");
+  // the answer buttons, left to right
+  const O = $("opts"); O.replaceChildren();
+  t.options.forEach((o, v) => {
+    const b = document.createElement("button");
+    b.className = "t-" + (o.tone || "no"); b.dataset.v = v;
+    const l = document.createElement("span"); l.textContent = o.label;
+    const k = document.createElement("small"); k.textContent = o.key ? "press " + String(o.key).toUpperCase() : "";
+    b.append(l, k); b.onclick = () => answer(v);
+    O.append(b);
+  });
+  $("caseview").classList.toggle("cols", t.align === "columns");
+  // the counts' legend in the queue, the filter, the keys in How to
+  $("lg").replaceChildren(Object.assign(document.createElement("span"), { className: "lg-p", textContent: "To do" }),
+    ...t.options.map((o) => Object.assign(document.createElement("span"), { className: "t-" + (o.tone || "no"), textContent: o.short })));
+  filters();
+  $("keys").replaceChildren(...t.options.flatMap((o, v) => (o.key ? [...(v ? [" · "] : []), kbd(o.key), " " + o.short.toLowerCase()] : [])));
+  // the vessel map's colors, on the picture
+  const L = $("vlegend"), hint = L.querySelector("small");
+  L.replaceChildren(...(Array.isArray(t.legend) ? t.legend : []).filter((x) => x && x.text).map((x) => {
+    const sp = document.createElement("span"), i = document.createElement("i");
+    i.style.background = x.color || "#888"; sp.append(i, x.text); return sp;
+  }), hint);
+  if (!t.found) {
+    const msg = "The task's words could not be loaded. Please reload the page.";
+    $("question").textContent = "The task could not be loaded"; $("task").textContent = msg;
+    $("rules").replaceChildren(Object.assign(document.createElement("div"), { textContent: msg }));
+    $("guide").replaceChildren(guideItem("", "", msg)); $("welcomerules").textContent = msg;
+    return;
+  }
+  const items = (k) => (Array.isArray(t[k]) ? t[k] : []).filter((x) => x && typeof (x.short || x.full) === "string");
+  const fine = items("fine"), bad = items("not_fine");
+  const notes = (Array.isArray(t.notes) ? t.notes : []).filter((x) => typeof x === "string");
+  $("question").textContent = text("question");
+  rich($("task"), text("task"));
+  document.querySelectorAll(".intro").forEach((el) => rich(el, text("intro")));
+  rich($("panels"), text("panels"));
+  const short = (list) => list.map((x) => x.short || x.full);
+  // the bar above the photo: the short forms
+  const line = (cls, label, list) => {
+    const d = document.createElement("div");
+    d.className = cls;
+    const b = document.createElement("b");
+    b.textContent = label;
+    d.append(b, " " + short(list).join(" · "));
+    return d;
+  };
+  $("rules").replaceChildren(line("ok", "✓ Fine:", fine), line("bad", "✗ Not fine:", bad));
+  // How to: the full forms, then the notes
+  $("guide").replaceChildren(...fine.map((x) => guideItem("ok", "Fine:", x.full || x.short)),
+    ...bad.map((x) => guideItem("bad", "Not fine:", x.full || x.short)), ...notes.map((n) => guideItem("", "", n)));
+  // the welcome: the task's steps, the guidelines in short, then how to answer
+  const w = Object.assign(document.createElement("li"), { id: "welcomerules" });
+  const say = (label, list) => { const b = document.createElement("b"); b.textContent = label; w.append(b, " " + short(list).join(", ") + ". "); };
+  if (fine.length) say("Fine:", fine);
+  if (bad.length) say("Not fine:", bad);
+  const choose = document.createElement("li");
+  choose.append("Choose ", ...t.options.flatMap((o, v) => [...(v ? [v === t.options.length - 1 ? " or " : ", "] : []), Object.assign(document.createElement("b"), { textContent: o.label })]),
+    t.align === "columns" ? " under its column of the photo" : " under the photo");
+  if (t.options.every((o) => o.key)) choose.append(", or press ", ...t.options.flatMap((o, v) => [...(v ? [" / "] : []), kbd(o.key)]));
+  choose.append(".");
+  $("steps").replaceChildren(...(Array.isArray(t.steps) ? t.steps : []).filter((x) => typeof x === "string").map((x) => rich(document.createElement("li"), x)), w, choose);
+}
+// the tabs: one per set, the private ones first
+function tabs() {
+  const T = $("tabs"); T.replaceChildren();
+  for (const x of sets) {
+    const b = document.createElement("button");
+    b.className = "tab" + (x === set ? " on" : "");
+    const t = document.createElement("span"); t.textContent = x.title;
+    const n = document.createElement("small"); n.textContent = x.cases.length + " cases";
+    b.append(t, n);
+    b.onclick = () => { if (x !== set) { params.set("set", x.id); location.search = params.toString(); } };
+    T.append(b);
+  }
+  T.hidden = sets.length < 2;
+}
+async function privateSets() {
+  if (!RELAY || !me) return [];
+  try { return ((await api("GET", "/sets?session=" + me.id)).sets || []).filter((x) => x.cases && x.cases.length); }
+  catch (e) { return []; }
+}
 $("dl").onclick = $("dl2").onclick = openDl;
 $("dlxlsx").onclick = dl.xlsx; $("dlcsv").onclick = dl.csv; $("dljson").onclick = dl.json;
 $("dlclose").onclick = () => ($("dlbox").hidden = true);
@@ -584,8 +688,8 @@ document.onkeydown = (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
   if ($("caseview").hidden && k !== "arrowleft" && k !== "arrowright") return;
-  if (k === "y") answer(0);
-  else if (k === "n") answer(1);
+  const v = opts().findIndex((o) => String(o.key || "").toLowerCase() === k);
+  if (v >= 0) answer(v);
   else if (k === "arrowleft") go(i - 1);
   else if (k === "arrowright") go(i + 1);
   else if (k === "enter") fullSize();
@@ -596,39 +700,40 @@ function fail(msg) {
   $("caseview").hidden = true; $("errview").hidden = false; $("errmsg").textContent = msg;
   $("setname").textContent = "No images"; ["dl", "loadbtn"].forEach((b) => ($(b).disabled = true));
 }
-$("img").onerror = () => save("This image did not load — check the connection, then click Next and Previous", true);
+$("img").onerror = () => { if ($("img").getAttribute("src")) save("This image did not load — check the connection, then click Next and Previous", true); };
 $("img").addEventListener("load", resetView);
-$("img").onload = () => { if ($("save").classList.contains("err") && /image/.test($("save").textContent)) save("Saved in this browser"); };
+$("img").onload = () => {
+  ready = true; $("card").classList.remove("loading");
+  if ($("save").classList.contains("err") && /image/.test($("save").textContent)) save(me ? "Saved" : "Saved in this browser");
+};
 
 (async () => {
-  if (DATA === "/") return fail("This copy of the page has no image folder set (config.js or ?data=).");
-  let m;
-  try {
-    const r = await fetch(DATA + "manifest.json", { cache: "no-cache" });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    m = await r.json();
-  } catch (e) {
-    return fail("The image list could not be loaded from " + DATA + " (" + e.message + "). Check the internet connection and reload the page.");
+  const [g, m] = await Promise.all([
+    fetch("guidelines.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+    DATA === "/" ? Promise.resolve(null) : fetch(DATA + "manifest.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  ]);
+  G = g && typeof g === "object" ? g : {};
+  let s = null;
+  if (RELAY) { try { s = JSON.parse(localStorage.getItem("retify.session") || "null"); } catch (e) { /* ask */ } }
+  if (!(s && s.id && s.key)) s = null;
+  me = s;   // for the key on the request below; join() sets it again
+  const priv = await privateSets();
+  me = null;
+  const pub = ((m && m.sets) || []).filter((x) => x && x.cases && x.cases.length);
+  sets = [...priv, ...pub];
+  for (const x of sets) x.dir = x.private ? "" : (x.dir || "").replace(/\/?$/, "/").replace(/^\/$/, "");
+  if (!sets.length) {
+    if (DATA === "/" && !s) return fail("This copy of the page has no image folder set (config.js or ?data=).");
+    return fail("The image list could not be loaded" + (DATA !== "/" ? " from " + DATA : "") + ". Check the internet connection and reload the page.");
   }
-  const sets = m.sets || [];
-  set = sets.find((s) => s.id === params.get("set")) || sets[0];
-  if (!set || !set.cases || !set.cases.length) return fail("The image folder lists no cases.");
-  set.dir = (set.dir || "").replace(/\/?$/, "/").replace(/^\/$/, "");
+  set = sets.find((x) => x.id === params.get("set")) || sets[0];
   files = set.cases;
+  applyTask();
+  tabs();
   $("setname").textContent = set.title;
   document.title = "Retify · " + set.title;
-  if (sets.length > 1) {        // several image sets: a menu at the top of the queue
-    const sel = document.createElement("select");
-    sel.id = "setsel";
-    sel.className = "setsel";
-    for (const s of sets) sel.add(new Option(s.title + " (" + s.cases.length + ")", s.id, false, s === set));
-    sel.onchange = () => { params.set("set", sel.value); location.search = params.toString(); };
-    $("filter").parentElement.insertBefore(sel, $("filter").parentElement.children[2]);
-  }
   if (!RELAY) { local(); return welcome(); }
-  let s = null;
-  try { s = JSON.parse(localStorage.getItem("retify.session") || "null"); } catch (e) { /* ask */ }
-  if (s && s.id && s.key) return join(s);
+  if (s) return join(s);
   local();          // the page works behind the question, in this browser, until a session is chosen
   enter();
 })();

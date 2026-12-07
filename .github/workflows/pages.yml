@@ -27,9 +27,13 @@ jobs:
       - name: Check the guidelines file
         # the owner edits web/guidelines.json on GitHub; a broken edit must not reach the page (the last good one stays live)
         run: |
-          jq -e '(.question | type == "string") and (.task | type == "string")
-                 and (.fine | type == "array") and (.not_fine | type == "array") and ((.fine + .not_fine) | length > 0)
-                 and all((.fine + .not_fine)[]; (.short // .full | type) == "string")' web/guidelines.json > /dev/null \
+          # every task: the headline and the sentence under it, some guidelines, and two or more answer buttons
+          jq -e '(.tasks | type == "object") and (.tasks | length > 0) and all(.tasks[];
+                   (.question | type == "string") and (.task | type == "string")
+                   and (.fine | type == "array") and (.not_fine | type == "array") and ((.fine + .not_fine) | length > 0)
+                   and all((.fine + .not_fine)[]; (.short // .full | type) == "string")
+                   and (.options | type == "array") and (.options | length >= 2) and all(.options[]; (.label | type) == "string"))' \
+            web/guidelines.json > /dev/null \
             || { echo "::error::web/guidelines.json is not valid; see its _how_to_edit"; exit 1; }
       - name: Point the page at the data and the relay
         if: vars.RETIFY_DATA_URL != ''

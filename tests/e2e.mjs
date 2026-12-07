@@ -50,7 +50,7 @@ await cdp("Page.navigate", { url }); await sleep(3000);
 check("a first visit shows the welcome", await js(`!$("welcome").hidden`));
 check("bright by default; the eye offers dark", await js(`!document.documentElement.dataset.theme && $("themecap").textContent === "Switch to dark"`));
 check("the question, the sentence under it and the buttons come from guidelines.json",
-  await js(`$("question").textContent.length > 10 && $("task").querySelectorAll("b").length > 0 && $("yeslabel").textContent.startsWith("Yes") && document.querySelector(".intro").textContent.length > 20`),
+  await js(`$("question").textContent.length > 10 && $("task").querySelectorAll("b").length > 0 && $("opts").children.length === 2 && $("opts").children[0].textContent.startsWith("Yes") && document.querySelector(".intro").textContent.length > 20`),
   await js(`$("question").textContent`));
 check("the guidelines come from guidelines.json", await js(`$("rules").textContent.includes("Fine:") && $("rules").textContent.includes("Not fine:") && $("guide").children.length >= 5 && $("welcomerules").textContent.includes("Not fine:")`),
   await js(`$("rules").textContent.slice(0, 60)`));

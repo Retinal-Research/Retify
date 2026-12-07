@@ -19,17 +19,18 @@
   <div class="stack"><button id="loadbtn" title="Continue from an annotations file downloaded earlier">Load annotations</button>
   <button class="primary" id="dl" title="Download your annotations as a spreadsheet">Download annotations</button></div></div>
 </header>
+<nav class="tabs" id="tabs" hidden></nav>
 <div class="team" id="team" hidden><div class="eyebrow">Everyone's progress <span class="muted">· annotations stay private</span></div><div id="teamrows"></div></div>
 <div class="work">
  <aside class="side">
   <div class="seg modes" id="modes" hidden><button id="modeann" class="on">Annotating</button><button id="modedis">Disagreement</button></div>
   <div class="eyebrow">Review queue</div><h2>Cases <span id="ntotal"></span></h2><div class="setname" id="setname">Loading…</div>
   <div class="prog"><div class="pline"><span>Progress</span><b id="pdone"></b></div><div class="pbar"><i id="pbar"></i></div>
-   <div class="pline"><span>Yes <b id="pyes"></b></span><span>No <b id="pno"></b></span><span>Left <b id="pleft"></b></span></div></div>
+   <div class="pline counts" id="pcounts"></div></div>
   <div class="lbl">Show</div>
-  <div class="seg" id="filter"><button data-f="all" class="on">All</button><button data-f="p">To do</button><button data-f="y">Yes</button><button data-f="n">No</button></div>
-  <div class="lbl">Go to case number or file name</div><input id="go" placeholder="e.g. 125 or 13026_right">
-  <div class="legend"><span class="lg-p">To do</span><span class="lg-y">Yes</span><span class="lg-n">No</span></div>
+  <div class="seg" id="filter"></div>
+  <div class="lbl">Go to case number or file name</div><input id="go" placeholder="e.g. 125 or part of a file name">
+  <div class="legend" id="lg"></div>
   <div id="list"></div>
  </aside>
  <main>
@@ -38,11 +39,11 @@
     <div class="rules" id="rules" title="Click for the full guidelines"><div>Loading the guidelines…</div></div>
     <button class="rulesbtn" id="rulesbtn" title="The full guidelines">Guidelines</button>
     <div class="navr"><button id="prev">← Previous</button><button id="next">Next →</button><button id="nextp">Next to do</button></div></div>
-   <div class="card"><div class="stage" id="stage"><img id="img" alt="case image" draggable="false"></div>
+   <div class="card" id="card"><div class="stage" id="stage"><img id="img" alt="case image" draggable="false"></div>
     <div class="viewbtns glass"><button id="resetview" title="Back to the whole photo (double-click the photo)">Reset view</button><button id="fullsize" title="See the photo full size (Enter)">Full size</button></div>
-    <div class="vlegend glass" aria-label="Colors in panel C"><span><i style="background:#4096ff"></i>New vessel</span><span><i style="background:#ff3c3c"></i>Lost vessel</span><span><i style="background:#2bd45a"></i>In both</span><small>Scroll to zoom<br>Drag to move</small></div></div>
+    <div class="vlegend glass" id="vlegend" aria-label="Colors of the vessel map"><small>Scroll to zoom<br>Drag to move</small></div></div>
    <div class="answer">
-    <div class="big"><button class="yes" id="yes"><span id="yeslabel">Yes</span><small>press Y</small></button><button class="no" id="no"><span id="nolabel">No</span><small>press N</small></button></div>
+    <div class="big" id="opts"></div>
     <input class="note" id="note" placeholder="Optional note (saved automatically)">
    </div>
   </div>
@@ -55,23 +56,18 @@
 </div>
 <div class="modal" id="welcome" hidden><div class="box" style="width:min(620px,92vw)"><h2>Welcome to Retify</h2>
  <p class="lead intro"></p>
- <ol class="steps">
-  <li>Compare the enhanced photo (<b>B</b>) with the original (<b>A</b>).</li>
-  <li id="welcomerules">The guidelines are loading…</li>
-  <li>Panel <b>C</b> shows where to look: <span class="dot" style="background:#4096ff"></span>blue = new vessel, <span class="dot" style="background:#ff3c3c"></span>red = lost vessel. Decide from the photos, not from the colors.</li>
-  <li>Choose <b>Yes</b> or <b>No</b> under the photo, or press <kbd>Y</kbd> / <kbd>N</kbd>.</li>
- </ol>
+ <ol class="steps" id="steps"><li id="welcomerules">The guidelines are loading…</li></ol>
  <p>Scroll on the photo to zoom in. <b>How to</b>, at the top, has the full guidelines. The <b>eye</b> at the top left switches the page between bright and dark.</p>
  <div class="row"><button class="primary" id="welcomeok">Start</button></div></div></div>
 <div class="modal" id="helpbox" hidden><div class="box" style="width:min(720px,94vw)"><h2>How to annotate</h2>
  <p class="lead intro"></p>
  <h3>What you see</h3>
- <p><b>A</b> the original photo · <b>B</b> the enhanced photo · <b>C</b> the vessels a computer traced in both (<span class="dot" style="background:#4096ff"></span>blue = new vessel, <span class="dot" style="background:#ff3c3c"></span>red = lost vessel, <span class="dot" style="background:#2bd45a"></span>green = in both) · <b>D</b> close-ups of the yellow boxes 1–4: original, enhanced, enhanced with outlines, and the original in red-free light, where vessels show best.</p>
+ <p id="panels"></p>
  <h3>Guidelines</h3>
  <ul class="guide" id="guide"><li>Loading the guidelines…</li></ul>
  <h3>Working through the cases</h3>
- <p>Choose <b>Yes</b> or <b>No</b> (or press <kbd>Y</kbd> / <kbd>N</kbd>); the next case opens by itself. You can go back to any case from the list on the left and change it. On the photo, scroll to zoom in, drag to move around, and double-click (or <b>Reset view</b>) to see it whole again; <b>Full size</b> opens it on the whole screen.</p>
- <p>Keys: <kbd>Y</kbd> yes · <kbd>N</kbd> no · <kbd>←</kbd> <kbd>→</kbd> previous / next · <kbd>Enter</kbd> full size · <kbd>0</kbd> reset view.</p>
+ <p>Choose your annotation under the photo (or press its key); the next case opens by itself. You can go back to any case from the list on the left and change it. On the photo, scroll to zoom in, drag to move around, and double-click (or <b>Reset view</b>) to see it whole again; <b>Full size</b> opens it on the whole screen.</p>
+ <p>Keys: <span id="keys"></span> · <kbd>←</kbd> <kbd>→</kbd> previous / next · <kbd>Enter</kbd> full size · <kbd>0</kbd> reset view.</p>
  <p>The <b>eye</b> at the top left switches the page between bright and dark; the line under it says which one it switches to.</p>
  <p id="helpstore">Your annotations are kept in this browser on this computer only; nothing is uploaded. You can close the page and continue later in the same browser. When finished, click <b>Download annotations</b> and send us the file. To continue on another computer, download the annotations here, then use <b>Load annotations</b> there.</p>
  <div class="row"><button class="primary" id="helpok">Got it</button></div></div></div>

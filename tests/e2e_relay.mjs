@@ -5,7 +5,7 @@
 // finds the session by part of the name and gets the answers back; with the relay stopped answers wait in
 // the browser, and they are sent when it is back. The browser: $CHROME, else the usual install paths.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +28,8 @@ const settings = join(outdir, "relay.json");
 rmSync(join(outdir, "answers"), { recursive: true, force: true });
 // the reviewer who settles disagreements, as guidelines.json names them
 const guidelines = join(outdir, "guidelines.json");
-writeFileSync(guidelines, JSON.stringify({ disagreement: { reviewers: ["oana"], min_annotations: 5 } }));
+const page = JSON.parse(readFileSync(join(ROOT, "web", "guidelines.json"), "utf8"));   // its tasks: the options of each
+writeFileSync(guidelines, JSON.stringify({ tasks: page.tasks, disagreement: { reviewers: ["oana"], min_annotations: 5 } }));
 writeFileSync(settings, JSON.stringify({ data_url: "http://127.0.0.1:8811/data/", data_dir: join(outdir, "answers"), port: 8097,
   origins: ["http://127.0.0.1:*"], hf: { repo: "" }, guidelines_url: guidelines }));
 const serve = spawn(py, [join(ROOT, "tests", "serve.py"), resolve(data)], { stdio: "ignore" });
@@ -43,7 +44,7 @@ await startRelay();
 const URL = "http://127.0.0.1:8811/?data=/data/&relay=http://127.0.0.1:8097/api/retify";
 
 // one headless browser with its own profile, driven over the DevTools protocol
-async function open(port) {
+async function open(port, url = URL) {
   const profile = mkdtempSync(join(tmpdir(), "retify-relay-"));
   const proc = spawn(browser, ["--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
     "--window-size=1500,950", "about:blank"], { stdio: "ignore" });
@@ -61,7 +62,7 @@ async function open(port) {
   const cdp = (m, p = {}) => new Promise((res) => { const id = ++seq; pend.set(id, res); ws.send(JSON.stringify({ id, method: m, params: p })); });
   const js = async (e) => (await cdp("Runtime.evaluate", { expression: e, awaitPromise: true, returnByValue: true })).result.value;
   await cdp("Page.enable"); await cdp("Runtime.enable");
-  await cdp("Page.navigate", { url: URL }); await sleep(2500);
+  await cdp("Page.navigate", { url }); await sleep(2500);
   const until = async (expr, ms = 15000) => { for (let t = 0; t < ms; t += 250) { if (await js(expr)) return true; await sleep(250); } return false; };
   const shot = async (n) => writeFileSync(join(outdir, n), Buffer.from((await cdp("Page.captureScreenshot", { format: "png" })).data, "base64"));
   const close = () => { ws.close(); proc.kill(); setTimeout(() => { try { rmSync(profile, { recursive: true, force: true }); } catch (e) {} }, 500); };
@@ -144,5 +145,42 @@ await t.js(`document.querySelector("#sessres .sess.primary").click()`);
 await t.until(`$("sessbox").hidden`);
 await sleep(1500);
 check("an annotator does not get the switch", await t.js(`$("modes").hidden`));
-t.close(); relay.kill(); serve.kill(); await sleep(600);
+t.close();
+
+// 5. A private set: a folder on the lab machine (here copies of the test images), listed and sent only to sessions,
+// with the "source" task: four buttons, one under each column of the picture; it is the first tab and the default
+relay.kill(); await sleep(500);
+const priv = join(outdir, "private");
+rmSync(priv, { recursive: true, force: true }); mkdirSync(priv);
+const srcDir = join(resolve(data), JSON.parse(readFileSync(join(resolve(data), "manifest.json"), "utf8")).sets[0].dir);
+const pnames = readdirSync(srcDir).filter((f) => /\.jpe?g$/i.test(f)).slice(0, 4).map((f, k) => { copyFileSync(join(srcDir, f), join(priv, "p" + k + ".jpg")); return "p" + k + ".jpg"; });
+writeFileSync(join(outdir, "order.txt"), pnames.slice().reverse().join("\n"));
+const conf = JSON.parse(readFileSync(settings, "utf8"));
+conf.private_sets = [{ id: "private-test", title: "Private test", task: "source", images: priv, order: join(outdir, "order.txt") }];
+writeFileSync(settings, JSON.stringify(conf));
+await startRelay();
+check("the relay does not name the private set to anyone", !(await (await fetch(API + "/status")).json()).sets.includes("private-test"));
+const p = await open(9342);
+await find(p, "Annotator One");
+await p.js(`document.querySelector("#sessres .sess.primary").click()`);
+check("after entering, the private set is the first tab and open", await p.until(`set && set.private && !$("tabs").hidden && document.querySelector("#tabs .tab.on")?.textContent.startsWith("Private test")`, 20000),
+  await p.js(`$("tabs").textContent`));
+check("its cases in the order given", await p.js(`JSON.stringify(files)`) === JSON.stringify(pnames.slice().reverse()), await p.js(`JSON.stringify(files)`));
+check("its image comes from the relay, with the key", await p.until(`$("img").naturalWidth > 0 && $("img").src.startsWith("blob:")`));
+check("four buttons, from the task", await p.js(`[...$("opts").children].map(b=>b.querySelector("span").textContent).join("|")`) === page.tasks.source.options.map((o) => o.label).join("|"),
+  await p.js(`$("opts").textContent`));
+const al = JSON.parse(await p.js(`(()=>{const r=$("opts").getBoundingClientRect(),im=$("img").getBoundingClientRect();return JSON.stringify({ol:r.left,ow:r.width,il:im.left,iw:im.width})})()`));
+check("the buttons span the picture, one under each column", Math.abs(al.ol - al.il) < 3 && Math.abs(al.ow - al.iw) < 3, JSON.stringify(al));
+await p.js(`$("welcome").hidden || $("welcomeok").click()`);
+await p.js(`document.dispatchEvent(new KeyboardEvent("keydown",{key:"4"}))`);
+check("key 4 saves the fourth option", await p.until(saved), await p.js(`$("save").textContent`));
+const pid = await p.js(`me.id`);
+const stored = JSON.parse(readFileSync(join(outdir, "answers", "current", "private-test", pid + ".json"), "utf8")).labels;
+check("the relay keeps it as 3", stored[pnames[pnames.length - 1]]?.hallucination === 3, JSON.stringify(stored));
+await sleep(400); await p.shot("relay_3_private.png");
+await p.js(`[...document.querySelectorAll("#tabs .tab")].find(b=>!b.classList.contains("on")).click()`);
+check("the other tab opens the public set with Yes / No", await p.until(`set && !set.private && $("opts").children.length === 2`, 15000));
+check("no page errors in the private set", p.errs.length === 0, p.errs.join(" | "));
+p.close();
+relay.kill(); serve.kill(); await sleep(600);
 process.exit(failed ? 1 : 0);
