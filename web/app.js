@@ -503,7 +503,9 @@ function applyView() {
   $("resetview").disabled = view.s === 1;
   // a task whose buttons sit under the picture's columns: the buttons take the width of the whole picture
   // (each at least 120 px: on a small picture they widen about its middle, still one per column, left to right)
-  if ($("caseview").classList.contains("cols")) {
+  if ($("caseview").classList.contains("cols") && innerWidth <= 900) {   // narrow screens: the buttons fill the width
+    for (const el of [$("opts"), $("note")]) { el.style.width = ""; el.style.marginLeft = ""; }
+  } else if ($("caseview").classList.contains("cols")) {
     const box = document.querySelector(".answer").getBoundingClientRect();
     const w = Math.min(box.width, Math.max(fit.w, 120 * opts().length));
     const mid = st.getBoundingClientRect().left - box.left + W / 2;
@@ -670,7 +672,7 @@ function tabs() {
     b.onclick = () => { if (x !== set) { params.set("set", x.id); location.search = params.toString(); } };
     T.append(b);
   }
-  T.hidden = sets.length < 2;
+  T.hidden = sets.length < 2;   // one set: no tabs, the links stay
 }
 async function privateSets() {
   if (!RELAY || !me) return [];

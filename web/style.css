@@ -138,7 +138,10 @@ main>*{flex:none}
 .card.loading .stage{opacity:.35}.card.loading~.answer .big button{opacity:.5;pointer-events:none}
 .counts{flex-wrap:wrap;gap:2px 10px}
 /* one tab per image set, under the top bar */
-.tabs{flex:none;display:flex;gap:6px;padding:8px 22px 0;border-bottom:1px solid var(--border);background:var(--panel-2);overflow-x:auto}
+.tabs{flex:none;display:flex;align-items:flex-end;gap:12px;padding:8px 22px 0;border-bottom:1px solid var(--border);background:var(--panel-2)}
+.tablist{display:flex;gap:6px;min-width:0;overflow-x:auto}
+.navlinks{margin-left:auto;display:flex;gap:16px;padding-bottom:9px;white-space:nowrap;font-size:12.5px;font-weight:600}
+.navlinks a{color:var(--accent-text);text-decoration:none}.navlinks a:hover{text-decoration:underline}
 .tab{display:flex;flex-direction:column;align-items:flex-start;gap:0;padding:7px 14px 6px;border:1px solid var(--border);border-bottom:none;border-radius:9px 9px 0 0;background:transparent;color:var(--muted);font-weight:650;white-space:nowrap}
 .tab small{font-size:11px;font-weight:500}.tab:hover{background:var(--hover);color:var(--ink)}
 .tab.on{background:var(--panel);color:var(--accent-text);border-color:var(--accent-line);box-shadow:inset 0 3px 0 var(--accent)}
@@ -164,6 +167,7 @@ main>*{flex:none}
 @media (max-width:1250px){.rules{display:none}.rulesbtn{display:inline-flex}}
 /* narrow screens: the queue moves below the case */
 @media (max-width:900px){
+ .tabs{flex-wrap:wrap;padding:8px 16px 0}.navlinks{margin-left:0;order:-1;padding-bottom:2px}
  .top{flex-wrap:wrap;padding:12px 16px}.top-right{flex:1 1 100%;flex-wrap:wrap;margin-left:0}.status{align-items:flex-start}.top h1{white-space:normal}.top .brand{min-width:0}
  .team{padding:8px 16px;flex-direction:column;align-items:stretch;gap:6px}#teamrows{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.team .eyebrow{width:auto}.team .eyebrow .muted{display:inline}
  body{height:auto;overflow:auto}.work{display:flex;flex-direction:column-reverse}.side{border-right:0;border-top:1px solid var(--border);padding-bottom:16px}
